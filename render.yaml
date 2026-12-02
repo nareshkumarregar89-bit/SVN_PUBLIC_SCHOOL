@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: svn-public-school-portal
+    runtime: node
+    plan: free
+    buildCommand: npm run build:deploy
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 24.2.0
+      - key: ADMIN_PASSCODE
+        value: svn2026
+      - key: UPI_VPA
+        value: svnpublicschool@upi
+      - key: UPI_PAYEE_NAME
+        value: SVN Public School

@@ -1,0 +1,195 @@
+@import "tailwindcss";
+
+:root {
+  --brand-blue: #1d4ed8;
+  --brand-blue-dark: #1e3a8a;
+  --brand-ink: #0f172a;
+  --whatsapp-green: #16a34a;
+  --paper-line: rgba(148, 163, 184, 0.16);
+}
+
+html {
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--brand-ink);
+  background-color: #f8faff;
+}
+
+h1, h2, h3, .font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+}
+
+/* Signature lined-notebook subtle backdrop inspired by the reference video */
+.notebook-bg {
+  background-color: #f8faff;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 35px,
+    var(--paper-line) 35px,
+    var(--paper-line) 36px
+  );
+}
+
+/* Accessible focus ring across all interactive elements */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+/* Form best practices: >= 16px on controls, >= 48px touch targets */
+.svn-input {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  min-height: 48px;
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1.5px solid #cbd5e1;
+  background-color: #ffffff;
+  padding: 0.65rem 0.9rem;
+  color: #0f172a;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.svn-input:focus {
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
+  outline: none;
+}
+
+.svn-input[aria-invalid="true"],
+.svn-input:user-invalid {
+  border-color: #dc2626;
+}
+
+textarea.svn-input {
+  min-height: 108px;
+  resize: vertical;
+}
+
+/* Native Modal Dialog best practices from Modern Web Guidance */
+dialog.svn-dialog {
+  margin: auto;
+  border: 0;
+  border-radius: 1.25rem;
+  padding: 0;
+  max-inline-size: min(94dvw, 34rem);
+  inline-size: 100%;
+  max-block-size: calc(100dvh - 2rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.28);
+  background: #ffffff;
+}
+
+dialog.svn-dialog::backdrop {
+  background-color: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Responsive Data Table with @container stacked mobile cards */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border-radius: 1rem;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.svn-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.svn-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: #f1f5f9;
+}
+
+.svn-table th {
+  padding: 0.875rem 1rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #475569;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.svn-table td {
+  padding: 0.9rem 1rem;
+  font-size: 0.925rem;
+  border-bottom: 1px solid #f1f5f9;
+  vertical-align: middle;
+}
+
+.svn-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  background: #ffffff;
+  font-weight: 600;
+  color: #0f172a;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 0.94rem;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.svn-table tbody tr:hover td,
+.svn-table tbody tr:hover th {
+  background-color: #f8fafc;
+}
+
+@container (width < 640px) {
+  .svn-table,
+  .svn-table thead,
+  .svn-table tbody,
+  .svn-table tr,
+  .svn-table th,
+  .svn-table td {
+    display: block;
+  }
+
+  .svn-table thead {
+    display: none;
+  }
+
+  .svn-table tbody tr {
+    margin: 0.75rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 0.875rem;
+    overflow: hidden;
+    background: #ffffff;
+  }
+
+  .svn-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background: #eff6ff;
+    color: #1e3a8a;
+    border-bottom: 1px solid #dbeafe;
+  }
+
+  .svn-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 1rem;
+  }
+
+  .svn-table td[data-label]::before {
+    content: attr(data-label);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #64748b;
+  }
+}

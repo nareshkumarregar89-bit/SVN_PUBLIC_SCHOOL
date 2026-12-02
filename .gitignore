@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Build outputs
+client/dist/
+
+# Environment secrets
+.env
+*.env
+!*.env.example
+
+# Local SQLite database & WAL files
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
+
+# Reference video & OS artifacts
+*.mp4
+.DS_Store
+Thumbs.db
+*.log
