@@ -369,7 +369,7 @@ export default function App() {
     <div className="notebook-bg min-h-dvh flex flex-col">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
-        <div className={`mx-auto flex items-center justify-between gap-3 px-4 py-3 sm:px-6 ${isStaff ? 'max-w-7xl' : 'max-w-6xl'}`}>
+        <div className="flex w-full items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-10">
           <div className="flex items-center gap-2.5">
             {isStaff && (
               <button
@@ -555,7 +555,7 @@ export default function App() {
 
       {/* Main Layout: Left Sidebar for Staff CRM vs Full-Width for Public/Parent */}
       {isStaff ? (
-        <div className="mx-auto flex w-full max-w-7xl flex-1 gap-6 px-4 py-6 sm:px-6">
+        <div className="flex w-full flex-1 gap-6 px-4 py-6 sm:px-6 lg:px-10">
           {/* Desktop Left Sidebar */}
           <aside
             aria-label="CRM Workspace Navigation"
@@ -634,7 +634,7 @@ export default function App() {
           <main className="min-w-0 flex-1">{renderMainContent()}</main>
         </div>
       ) : (
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
+        <main className="w-full flex-1 px-4 py-8 sm:px-6 lg:px-10">
           {renderMainContent()}
         </main>
       )}
@@ -679,7 +679,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-slate-200 bg-white/90 py-6 text-center text-xs text-slate-500">
-        <div className="mx-auto max-w-6xl px-4">
+        <div className="w-full px-4 sm:px-6 lg:px-10">
           <p className="font-semibold text-slate-700">
             {publicConfig.schoolName || 'SVN Public School'} — Complete School Website & Role-Based CRM
           </p>
