@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Edit3,
   ExternalLink,
   IndianRupee,
   Play,
@@ -33,7 +34,10 @@ const CLASS_OPTIONS = [
   'Class 10',
 ];
 
-export default function FeesModule({ onDataChanged, onOpenSettings }) {
+export default function FeesModule({ role = 'admin', permissions = {}, onDataChanged, onOpenSettings }) {
+  const isAdmin = role === 'admin';
+  const canCollect = isAdmin || (role === 'teacher' && permissions?.collectFees);
+
   const [fees, setFees] = useState([]);
   const [students, setStudents] = useState([]);
   const [upiVpa, setUpiVpa] = useState('svnpublicschool@upi');
@@ -44,6 +48,8 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
   const [loading, setLoading] = useState(true);
   const [bannerMsg, setBannerMsg] = useState('');
   const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [editingFee, setEditingFee] = useState(null);
+  const [editFeeForm, setEditFeeForm] = useState({ billingMonth: '', dueDate: '', amount: '' });
   const [txnRefInput, setTxnRefInput] = useState('');
   const [paying, setPaying] = useState(false);
   const [latestWaLog, setLatestWaLog] = useState(null);
@@ -71,13 +77,15 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
           status: filterStatus === 'all' ? '' : filterStatus,
           search,
         }),
-        api.getStudents(),
-        api.getSettings(),
+        isAdmin ? api.getStudents().catch(() => []) : Promise.resolve([]),
+        isAdmin ? api.getSettings().catch(() => null) : Promise.resolve(null),
       ]);
       setFees(data);
       setStudents(stList);
-      setUpiVpa(settingsData.upiVpa || 'svnpublicschool@upi');
-      setSchedulerInfo(settingsData);
+      if (settingsData) {
+        setUpiVpa(settingsData.upiVpa || 'svnpublicschool@upi');
+        setSchedulerInfo(settingsData);
+      }
       if (stList.length > 0 && !feeForm.studentId) {
         setFeeForm((p) => ({ ...p, studentId: String(stList[0].id), amount: String(stList[0].monthly_fee) }));
       }
@@ -125,6 +133,29 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
     if (!window.confirm(`Delete unpaid invoice for ${inv.student_name} (${inv.billing_month})?`)) return;
     await api.deleteFee(inv.id);
     setBannerMsg(`Deleted pending invoice for ${inv.student_name}.`);
+    await loadFees();
+    onDataChanged?.();
+  };
+
+  const openEditFee = (inv) => {
+    setEditingFee(inv);
+    setEditFeeForm({
+      billingMonth: inv.billing_month,
+      dueDate: inv.due_date,
+      amount: String(inv.amount),
+    });
+  };
+
+  const handleSaveEditFee = async (e) => {
+    e.preventDefault();
+    if (!editingFee) return;
+    await api.updateFee(editingFee.id, {
+      billingMonth: editFeeForm.billingMonth,
+      dueDate: editFeeForm.dueDate,
+      amount: Number(editFeeForm.amount),
+    });
+    setBannerMsg(`Updated invoice for ${editingFee.student_name}.`);
+    setEditingFee(null);
     await loadFees();
     onDataChanged?.();
   };
@@ -201,76 +232,80 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setAddFeeOpen(true)}
-            className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Add Fee / Invoice</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleSendAllReminders}
-            className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-800"
-          >
-            <BellRing className="h-4 w-4" aria-hidden="true" />
-            <span>Remind All Pending</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Current UPI ID & Daily Auto-Scheduler Strip */}
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2 text-blue-900">
-            <QrCode className="h-4 w-4 text-blue-700" aria-hidden="true" />
-            <span>Active UPI ID:</span>
-            <span className="rounded-md bg-white px-2 py-0.5 font-mono font-bold text-blue-800 shadow-2xs">
-              {upiVpa}
-            </span>
-          </div>
-          {onOpenSettings && (
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 font-bold text-blue-700 hover:underline"
+              onClick={() => setAddFeeOpen(true)}
+              className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
             >
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Edit UPI / WA →</span>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add Fee / Invoice</span>
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={handleSendAllReminders}
+              className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-800"
+            >
+              <BellRing className="h-4 w-4" aria-hidden="true" />
+              <span>Remind All Pending</span>
+            </button>
+          </div>
+        )}
+      </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs">
-          <div className="min-w-0 flex-1 text-emerald-950">
-            <div className="flex items-center gap-1.5 font-bold">
-              <Clock className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-              <span>
-                Daily Auto-Reminders:{' '}
-                {schedulerInfo?.autoFeeReminderEnabled
-                  ? `ON (${schedulerInfo.autoFeeReminderTime}, ${schedulerInfo.feeReminderDaysBefore}d before due)`
-                  : 'OFF'}
+      {/* Current UPI ID & Daily Auto-Scheduler Strip (Admin Only) */}
+      {isAdmin && (
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-blue-900">
+              <QrCode className="h-4 w-4 text-blue-700" aria-hidden="true" />
+              <span>Active UPI ID:</span>
+              <span className="rounded-md bg-white px-2 py-0.5 font-mono font-bold text-blue-800 shadow-2xs">
+                {upiVpa}
               </span>
             </div>
-            {schedulerInfo?.lastFeeSchedulerSummary && (
-              <p className="mt-0.5 truncate text-[11px] text-emerald-800">
-                Last Run: {schedulerInfo.lastFeeSchedulerSummary}
-              </p>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-1.5 font-bold text-blue-700 hover:underline"
+              >
+                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Edit UPI / WA →</span>
+              </button>
             )}
           </div>
-          <button
-            type="button"
-            disabled={runningScheduler}
-            onClick={handleRunAutoScheduler}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-          >
-            <Play className="h-3 w-3" aria-hidden="true" />
-            <span>{runningScheduler ? 'Running...' : 'Run Auto-Check Now'}</span>
-          </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs">
+            <div className="min-w-0 flex-1 text-emerald-950">
+              <div className="flex items-center gap-1.5 font-bold">
+                <Clock className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                <span>
+                  Daily Auto-Reminders:{' '}
+                  {schedulerInfo?.autoFeeReminderEnabled
+                    ? `ON (${schedulerInfo.autoFeeReminderTime}, ${schedulerInfo.feeReminderDaysBefore}d before due)`
+                    : 'OFF'}
+                </span>
+              </div>
+              {schedulerInfo?.lastFeeSchedulerSummary && (
+                <p className="mt-0.5 truncate text-[11px] text-emerald-800">
+                  Last Run: {schedulerInfo.lastFeeSchedulerSummary}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={runningScheduler}
+              onClick={handleRunAutoScheduler}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              <Play className="h-3 w-3" aria-hidden="true" />
+              <span>{runningScheduler ? 'Running...' : 'Run Auto-Check Now'}</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {bannerMsg && (
         <div
@@ -289,6 +324,7 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
           {[
             { id: 'all', label: 'All Invoices' },
             { id: 'pending', label: 'Pending Due' },
+            { id: 'pending_verification', label: 'Verify UTR' },
             { id: 'paid', label: 'Paid & Receipt Ready' },
           ].map((tab) => (
             <button
@@ -378,6 +414,10 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
                           <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                             Paid ✓
                           </span>
+                        ) : inv.status === 'pending_verification' ? (
+                          <span className="inline-flex rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800">
+                            Verify UTR: {inv.upi_txn_ref}
+                          </span>
                         ) : (
                           <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
                             Pending ({inv.reminder_count} reminded)
@@ -386,42 +426,63 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
                       </td>
                       <td data-label="Actions">
                         <div className="flex flex-wrap gap-1.5">
-                          {inv.status === 'pending' ? (
+                          {inv.status !== 'paid' ? (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedInvoice(inv)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                              >
-                                <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Pay UPI</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleSendSingleReminder(inv)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                              >
-                                <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Auto</span>
-                              </button>
-                              <a
-                                href={inv.waMeUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="Share real fee reminder + UPI link on WhatsApp"
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>WA</span>
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteFee(inv)}
-                                aria-label={`Delete fee invoice for ${inv.student_name}`}
-                                className="inline-flex items-center rounded-lg border border-red-200 bg-white p-1.5 text-red-600 hover:bg-red-50"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
+                              {canCollect ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedInvoice(inv);
+                                      setTxnRefInput(inv.upi_txn_ref || '');
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                                  >
+                                    <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>{inv.status === 'pending_verification' ? 'Verify & Mark Paid' : 'Pay UPI'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSendSingleReminder(inv)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Auto</span>
+                                  </button>
+                                  <a
+                                    href={inv.waMeUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title="Share real fee reminder + UPI link on WhatsApp"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                                  >
+                                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>WA</span>
+                                  </a>
+                                </>
+                              ) : (
+                                <span className="text-xs text-slate-400">View Only</span>
+                              )}
+                              {isAdmin && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditFee(inv)}
+                                    aria-label={`Edit fee invoice for ${inv.student_name}`}
+                                    className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteFee(inv)}
+                                    aria-label={`Delete fee invoice for ${inv.student_name}`}
+                                    className="inline-flex items-center rounded-lg border border-red-200 bg-white p-1.5 text-red-600 hover:bg-red-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                </>
+                              )}
                             </>
                           ) : (
                             <a
@@ -495,7 +556,7 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
             <form onSubmit={handleConfirmUpiPayment} className="space-y-4">
               <div>
                 <label htmlFor="upi-txn-ref" className="mb-1.5 block text-sm font-semibold text-slate-700">
-                  UPI Transaction / UTR Reference (Optional for demo)
+                  UPI Transaction / UTR Reference (Optional for Staff)
                 </label>
                 <input
                   id="upi-txn-ref"
@@ -698,6 +759,58 @@ export default function FeesModule({ onDataChanged, onOpenSettings }) {
             </button>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* Admin Edit Invoice Modal */}
+      <ModalDialog
+        open={Boolean(editingFee)}
+        onClose={() => setEditingFee(null)}
+        titleId="edit-fee-modal-title"
+        title={editingFee ? `Edit Invoice — ${editingFee.student_name}` : 'Edit Invoice'}
+      >
+        {editingFee && (
+          <form onSubmit={handleSaveEditFee} className="space-y-4">
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Billing Month / Title</label>
+              <input
+                type="text"
+                required
+                value={editFeeForm.billingMonth}
+                onChange={(e) => setEditFeeForm((p) => ({ ...p, billingMonth: e.target.value }))}
+                className="svn-input"
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Due Date</label>
+                <input
+                  type="date"
+                  required
+                  value={editFeeForm.dueDate}
+                  onChange={(e) => setEditFeeForm((p) => ({ ...p, dueDate: e.target.value }))}
+                  className="svn-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Amount (₹)</label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={editFeeForm.amount}
+                  onChange={(e) => setEditFeeForm((p) => ({ ...p, amount: e.target.value }))}
+                  className="svn-input"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              className="min-h-11 w-full rounded-xl bg-blue-700 px-5 text-sm font-bold text-white hover:bg-blue-800"
+            >
+              Save Invoice Changes
+            </button>
+          </form>
+        )}
       </ModalDialog>
     </div>
   );

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 import { getSchoolSettings } from './db.js';
@@ -19,21 +20,15 @@ function drawHeaderLogo(doc) {
 }
 
 /**
- * Streams a crisp official Fee Receipt PDF for the configured school.
+ * Renders an official Fee Receipt PDF into any writable stream.
  */
-export function streamFeeReceiptPdf(res, invoice, student) {
+function renderFeeReceiptPdf(writable, invoice, student) {
   const settings = getSchoolSettings();
   const schoolName = (settings?.school_name || 'SVN PUBLIC SCHOOL').toUpperCase();
   const schoolTagline = settings?.school_tagline || 'Affiliated Senior Secondary School • Automated Smart Campus Portal';
   const doc = new PDFDocument({ size: 'A4', margin: 48 });
 
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="SVN_Fee_Receipt_${student.roll_no}_${invoice.billing_month.replace(/\s+/g, '_')}.pdf"`
-  );
-
-  doc.pipe(res);
+  doc.pipe(writable);
 
   // Header Banner
   doc.rect(0, 0, doc.page.width, 108).fill('#1E40AF');
@@ -166,6 +161,41 @@ export function streamFeeReceiptPdf(res, invoice, student) {
   doc.end();
 }
 
+function safeFilenamePart(value, fallback = 'doc') {
+  const cleaned = String(value || '')
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+/**
+ * Streams a crisp official Fee Receipt PDF for the configured school.
+ */
+export function streamFeeReceiptPdf(res, invoice, student) {
+  res.setHeader('Content-Type', 'application/pdf');
+  const rollPart = safeFilenamePart(student.roll_no, 'student');
+  const monthPart = safeFilenamePart(invoice.billing_month, 'fee');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="SVN_Fee_Receipt_${rollPart}_${monthPart}.pdf"`
+  );
+  renderFeeReceiptPdf(res, invoice, student);
+}
+
+/**
+ * Builds an official Fee Receipt PDF as a Buffer (for WhatsApp document delivery).
+ */
+export function buildFeeReceiptPdfBuffer(invoice, student) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const stream = new PassThrough();
+    stream.on('data', (chunk) => chunks.push(chunk));
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
+    stream.on('error', reject);
+    renderFeeReceiptPdf(stream, invoice, student);
+  });
+}
+
 /**
  * Streams a crisp official Annual Report Card PDF for SVN Public School.
  */
@@ -176,9 +206,11 @@ export function streamReportCardPdf(res, result, student) {
   const doc = new PDFDocument({ size: 'A4', margin: 48 });
 
   res.setHeader('Content-Type', 'application/pdf');
+  const rollPart = safeFilenamePart(student.roll_no, 'student');
+  const yearPart = safeFilenamePart(result.academic_year, 'year');
   res.setHeader(
     'Content-Disposition',
-    `attachment; filename="SVN_Report_Card_${student.roll_no}_${result.academic_year}.pdf"`
+    `attachment; filename="SVN_Report_Card_${rollPart}_${yearPart}.pdf"`
   );
 
   doc.pipe(res);

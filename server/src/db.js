@@ -1,7 +1,47 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { hashPassword } from './password.js';
+
+export const DEFAULT_TEACHER_PERMISSIONS = {
+  viewAllClasses: false,
+  viewStudents: true,
+  addEditStudents: false,
+  markAttendance: true,
+  sendAbsentWhatsapp: true,
+  manageHomework: true,
+  manageTimetable: true,
+  reviewLeaves: true,
+  viewTransport: true,
+  viewFees: false,
+  collectFees: false,
+  viewResults: true,
+  editResults: true,
+  viewHolidays: true,
+  manageHolidays: false,
+  viewNotices: true,
+  broadcastNotices: false,
+  viewAdmissions: false,
+  viewWhatsappLogs: false,
+};
+
+export const DEFAULT_PARENT_PERMISSIONS = {
+  showAttendance: true,
+  showHomework: true,
+  showTimetable: true,
+  allowLeaveRequests: true,
+  showTransport: true,
+  showFees: true,
+  showResults: true,
+  showNotices: true,
+  showHolidays: true,
+  showWhatsappHistory: true,
+  allowOnlineAdmission: true,
+  showPublicResultLookup: false,
+  allowRollNoParentLogin: false,
+};
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve(__dirname, '../data');
@@ -37,7 +77,10 @@ export function initDatabase() {
       section TEXT NOT NULL,
       parent_name TEXT NOT NULL,
       parent_whatsapp TEXT NOT NULL,
-      monthly_fee INTEGER NOT NULL DEFAULT 2500
+      monthly_fee INTEGER NOT NULL DEFAULT 2500,
+      parent_pin TEXT DEFAULT '',
+      parent_username TEXT DEFAULT '',
+      parent_password_hash TEXT DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS fee_invoices (
@@ -137,12 +180,141 @@ export function initDatabase() {
       type TEXT NOT NULL DEFAULT 'festival',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT UNIQUE NOT NULL,
+      full_name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('admin', 'teacher')),
+      phone TEXT DEFAULT '',
+      assigned_classes TEXT DEFAULT 'All',
+      subject TEXT DEFAULT '',
+      password_hash TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      role TEXT NOT NULL CHECK(role IN ('admin', 'teacher', 'parent')),
+      user_id INTEGER,
+      parent_phone TEXT DEFAULT '',
+      parent_name TEXT DEFAULT '',
+      parent_student_id INTEGER,
+      parent_username TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS parent_password_resets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      phone_last10 TEXT NOT NULL,
+      otp_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      used INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS role_permissions (
+      role TEXT PRIMARY KEY CHECK(role IN ('teacher', 'parent')),
+      permissions_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS homework (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      class_name TEXT NOT NULL,
+      section TEXT NOT NULL DEFAULT 'A',
+      subject TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      due_date TEXT NOT NULL,
+      teacher_name TEXT NOT NULL DEFAULT 'Class Teacher',
+      created_by_user_id INTEGER,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS timetable (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      class_name TEXT NOT NULL,
+      day_of_week TEXT NOT NULL,
+      period_no INTEGER NOT NULL,
+      time_slot TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      teacher_name TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      from_date TEXT NOT NULL,
+      to_date TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending', 'Approved', 'Rejected')),
+      reviewed_by TEXT DEFAULT '',
+      review_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS transport_routes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      route_name TEXT NOT NULL,
+      vehicle_no TEXT NOT NULL,
+      driver_name TEXT NOT NULL,
+      driver_phone TEXT NOT NULL,
+      stops_text TEXT NOT NULL,
+      monthly_fee INTEGER NOT NULL DEFAULT 600
+    );
+
+    CREATE TABLE IF NOT EXISTS gallery_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Campus',
+      description TEXT NOT NULL DEFAULT '',
+      image_url TEXT DEFAULT '',
+      event_date TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS fee_structures (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      class_name TEXT UNIQUE NOT NULL,
+      monthly_tuition INTEGER NOT NULL DEFAULT 2500,
+      annual_charges INTEGER NOT NULL DEFAULT 3000,
+      computer_lab_fee INTEGER NOT NULL DEFAULT 300,
+      age_criteria TEXT NOT NULL DEFAULT ''
+    );
   `);
 
   // Ensure reason column exists on older SQLite databases
   const attCols = db.prepare('PRAGMA table_info(attendance)').all();
   if (!attCols.some((c) => c.name === 'reason')) {
     db.exec("ALTER TABLE attendance ADD COLUMN reason TEXT DEFAULT ''");
+  }
+
+  // Ensure parent auth & transport columns exist on students table
+  const stCols = db.prepare('PRAGMA table_info(students)').all();
+  if (!stCols.some((c) => c.name === 'parent_pin')) {
+    db.exec("ALTER TABLE students ADD COLUMN parent_pin TEXT DEFAULT ''");
+  }
+  if (!stCols.some((c) => c.name === 'parent_username')) {
+    db.exec("ALTER TABLE students ADD COLUMN parent_username TEXT DEFAULT ''");
+  }
+  if (!stCols.some((c) => c.name === 'parent_password_hash')) {
+    db.exec("ALTER TABLE students ADD COLUMN parent_password_hash TEXT DEFAULT ''");
+  }
+  if (!stCols.some((c) => c.name === 'transport_route_id')) {
+    db.exec('ALTER TABLE students ADD COLUMN transport_route_id INTEGER DEFAULT NULL');
+  }
+
+  // Ensure parent session scoping columns exist on sessions table
+  const sessCols = db.prepare('PRAGMA table_info(sessions)').all();
+  if (!sessCols.some((c) => c.name === 'parent_student_id')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN parent_student_id INTEGER');
+  }
+  if (!sessCols.some((c) => c.name === 'parent_username')) {
+    db.exec("ALTER TABLE sessions ADD COLUMN parent_username TEXT DEFAULT ''");
   }
 
   // Ensure newer settings columns exist on older SQLite databases BEFORE seeding settings
@@ -162,6 +334,21 @@ export function initDatabase() {
     ['whatsapp_template_absent', "TEXT NOT NULL DEFAULT 'absent_alert'"],
     ['whatsapp_template_admission', "TEXT NOT NULL DEFAULT 'admission_confirm'"],
     ['whatsapp_template_notice', "TEXT NOT NULL DEFAULT 'school_notice'"],
+    ['campus_address', "TEXT NOT NULL DEFAULT 'Suras • svnpublic.school'"],
+    ['academic_year', "TEXT NOT NULL DEFAULT '2026–27'"],
+    ['hero_badge', "TEXT NOT NULL DEFAULT 'Admissions Open • Session 2026–27'"],
+    ['hero_title', "TEXT NOT NULL DEFAULT 'SVN Public School'"],
+    ['hero_subtitle', "TEXT NOT NULL DEFAULT 'Suras • Smart Automated Campus'"],
+    ['hero_description', "TEXT NOT NULL DEFAULT 'A smart school website & CRM that handles admissions, UPI fee receipts, 10 AM absentee alerts, PDF report cards, and role-based parent & teacher portals.'"],
+    ['admissions_open', 'INTEGER NOT NULL DEFAULT 1'],
+    ['whatsapp_webhook_url', "TEXT NOT NULL DEFAULT ''"],
+    ['whatsapp_webhook_secret', "TEXT NOT NULL DEFAULT ''"],
+    ['principal_name', "TEXT NOT NULL DEFAULT 'Dr. Mahendra Pratap Singh'"],
+    ['principal_message', "TEXT NOT NULL DEFAULT 'At SVN Public School, we blend strong moral values, disciplined academics, and modern digital tools so every child learns with confidence and parents stay connected effortlessly.'"],
+    ['affiliation_info', "TEXT NOT NULL DEFAULT 'Recognized Senior Secondary • Nursery to Class 10'"],
+    ['established_year', "TEXT NOT NULL DEFAULT '2009'"],
+    ['school_timings', "TEXT NOT NULL DEFAULT '08:00 AM – 02:00 PM (Mon–Sat)'"],
+    ['google_map_url', "TEXT NOT NULL DEFAULT 'https://maps.google.com/?q=Suras+Rajasthan'"],
   ];
   for (const [col, def] of missingMigrations) {
     if (!existingSetCols.has(col)) {
@@ -182,21 +369,96 @@ export function initDatabase() {
     new Date().toISOString()
   );
 
-  const holidayCount = db.prepare('SELECT COUNT(*) AS cnt FROM holidays').get().cnt;
-  if (holidayCount === 0) {
-    const insertHoliday = db.prepare(
-      'INSERT OR IGNORE INTO holidays (date, title, type, created_at) VALUES (?, ?, ?, ?)'
-    );
-    const nowIso = new Date().toISOString();
-    insertHoliday.run('2026-12-25', 'Christmas Day', 'festival', nowIso);
-    insertHoliday.run('2027-01-01', 'New Year Holiday', 'vacation', nowIso);
-    insertHoliday.run('2027-01-26', 'Republic Day', 'festival', nowIso);
+  seedCrmDefaults();
+  pruneExpiredAuthRecords();
+}
+
+export function pruneExpiredAuthRecords() {
+  const nowIso = new Date().toISOString();
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso);
+  db.prepare('DELETE FROM parent_password_resets WHERE expires_at < ? OR used = 1').run(nowIso);
+}
+
+function seedCrmDefaults() {
+  const nowIso = new Date().toISOString();
+
+  // Seed initial Admin ONLY if no admin exists on a brand-new database
+  const adminCount = db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'").get().cnt;
+  if (adminCount === 0) {
+    const envPass = (process.env.ADMIN_PASSCODE || '').trim();
+    const initialPass = envPass || crypto.randomBytes(9).toString('base64url');
+    db.prepare(
+      `INSERT INTO users (username, full_name, role, phone, assigned_classes, subject, password_hash, is_active, created_at)
+       VALUES (?, ?, 'admin', ?, 'All', 'Principal & CRM Administrator', ?, 1, ?)`
+    ).run('admin', 'School Principal (Admin)', '', hashPassword(initialPass), nowIso);
+    if (!envPass) {
+      console.log(`[SECURITY] Initial admin created -> username: admin | password: ${initialPass}`);
+      console.log('[SECURITY] Please sign in and change this initial password immediately.');
+    }
   }
 
-  const count = db.prepare('SELECT COUNT(*) AS cnt FROM students').get().cnt;
-  if (count === 0) {
-    seedInitialData();
+  // Seed default role permissions
+  db.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role, permissions_json, updated_at)
+     VALUES ('teacher', ?, ?)`
+  ).run(JSON.stringify(DEFAULT_TEACHER_PERMISSIONS), nowIso);
+
+  db.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role, permissions_json, updated_at)
+     VALUES ('parent', ?, ?)`
+  ).run(JSON.stringify(DEFAULT_PARENT_PERMISSIONS), nowIso);
+
+  seedSchoolExtras();
+}
+
+function seedSchoolExtras() {
+  const feeStructCount = db.prepare('SELECT COUNT(*) AS cnt FROM fee_structures').get().cnt;
+  if (feeStructCount === 0) {
+    const insFee = db.prepare(
+      'INSERT OR IGNORE INTO fee_structures (class_name, monthly_tuition, annual_charges, computer_lab_fee, age_criteria) VALUES (?, ?, ?, ?, ?)'
+    );
+    const feeRows = [
+      ['Nursery', 1500, 2000, 0, '3+ Years'],
+      ['KG', 1700, 2200, 0, '4+ Years'],
+      ['Class 1', 2000, 2500, 200, '5+ Years'],
+      ['Class 2', 2100, 2500, 200, '6+ Years'],
+      ['Class 3', 2200, 2800, 250, '7+ Years'],
+      ['Class 4', 2300, 2800, 250, '8+ Years'],
+      ['Class 5', 2500, 3000, 300, '9+ Years'],
+      ['Class 6', 2800, 3200, 350, '10+ Years'],
+      ['Class 7', 3000, 3200, 350, '11+ Years'],
+      ['Class 8', 3200, 3500, 400, '12+ Years'],
+      ['Class 9', 3500, 4000, 450, '13+ Years'],
+      ['Class 10', 3800, 4200, 500, '14+ Years'],
+    ];
+    for (const r of feeRows) insFee.run(...r);
   }
+}
+
+export function getRolePermissions(role) {
+  const row = db.prepare('SELECT permissions_json FROM role_permissions WHERE role = ?').get(role);
+  const defaults = role === 'teacher' ? DEFAULT_TEACHER_PERMISSIONS : DEFAULT_PARENT_PERMISSIONS;
+  if (!row) return { ...defaults };
+  try {
+    return { ...defaults, ...JSON.parse(row.permissions_json) };
+  } catch {
+    return { ...defaults };
+  }
+}
+
+export function updateRolePermissions(role, patch) {
+  const current = getRolePermissions(role);
+  const next = {};
+  for (const key of Object.keys(current)) {
+    next[key] = patch[key] !== undefined ? Boolean(patch[key]) : current[key];
+  }
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO role_permissions (role, permissions_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(role) DO UPDATE SET permissions_json = excluded.permissions_json, updated_at = excluded.updated_at`
+  ).run(role, JSON.stringify(next), nowIso);
+  return next;
 }
 
 export function checkHoliday(dateStr) {
@@ -244,7 +506,10 @@ export function updateSchoolSettings(patch) {
     upi_vpa: patch.upiVpa?.trim() || current.upi_vpa,
     upi_payee_name: patch.upiPayeeName?.trim() || current.upi_payee_name,
     whatsapp_mode:
-      patch.whatsappMode === 'cloud_api' || patch.whatsappMode === 'simulator'
+      patch.whatsappMode === 'cloud_api' ||
+      patch.whatsappMode === 'simulator' ||
+      patch.whatsappMode === 'webhook' ||
+      patch.whatsappMode === 'wa_web'
         ? patch.whatsappMode
         : current.whatsapp_mode,
     whatsapp_phone_number_id:
@@ -255,6 +520,14 @@ export function updateSchoolSettings(patch) {
       patch.whatsappToken !== undefined && String(patch.whatsappToken).trim() !== ''
         ? String(patch.whatsappToken).trim()
         : current.whatsapp_token,
+    whatsapp_webhook_url:
+      patch.whatsappWebhookUrl !== undefined
+        ? String(patch.whatsappWebhookUrl).trim()
+        : current.whatsapp_webhook_url || '',
+    whatsapp_webhook_secret:
+      patch.whatsappWebhookSecret !== undefined && String(patch.whatsappWebhookSecret).trim() !== ''
+        ? String(patch.whatsappWebhookSecret).trim()
+        : current.whatsapp_webhook_secret || '',
     auto_fee_reminder_enabled:
       patch.autoFeeReminderEnabled !== undefined
         ? patch.autoFeeReminderEnabled
@@ -287,6 +560,33 @@ export function updateSchoolSettings(patch) {
     whatsapp_template_absent: patch.whatsappTemplateAbsent?.trim() || current.whatsapp_template_absent,
     whatsapp_template_admission: patch.whatsappTemplateAdmission?.trim() || current.whatsapp_template_admission,
     whatsapp_template_notice: patch.whatsappTemplateNotice?.trim() || current.whatsapp_template_notice,
+    campus_address: patch.campusAddress?.trim() || current.campus_address,
+    academic_year: patch.academicYear?.trim() || current.academic_year,
+    hero_badge: patch.heroBadge?.trim() || current.hero_badge,
+    hero_title: patch.heroTitle?.trim() || current.hero_title,
+    hero_subtitle: patch.heroSubtitle?.trim() || current.hero_subtitle,
+    hero_description: patch.heroDescription?.trim() || current.hero_description,
+    admissions_open:
+      patch.admissionsOpen !== undefined
+        ? patch.admissionsOpen
+          ? 1
+          : 0
+        : current.admissions_open,
+    principal_name: patch.principalName?.trim() || current.principal_name,
+    principal_message: patch.principalMessage?.trim() || current.principal_message,
+    affiliation_info: patch.affiliationInfo?.trim() || current.affiliation_info,
+    established_year: patch.establishedYear?.trim() || current.established_year,
+    school_timings: patch.schoolTimings?.trim() || current.school_timings,
+    google_map_url: (() => {
+      const raw = patch.googleMapUrl?.trim();
+      if (!raw) return current.google_map_url;
+      try {
+        const u = new URL(raw);
+        return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : current.google_map_url;
+      } catch {
+        return current.google_map_url;
+      }
+    })(),
     updated_at: new Date().toISOString(),
   };
 
@@ -300,6 +600,11 @@ export function updateSchoolSettings(patch) {
         skip_reminders_on_holiday = ?, whatsapp_use_templates = ?,
         whatsapp_template_fee = ?, whatsapp_template_absent = ?,
         whatsapp_template_admission = ?, whatsapp_template_notice = ?,
+        campus_address = ?, academic_year = ?, hero_badge = ?,
+        hero_title = ?, hero_subtitle = ?, hero_description = ?,
+        admissions_open = ?, whatsapp_webhook_url = ?, whatsapp_webhook_secret = ?,
+        principal_name = ?, principal_message = ?, affiliation_info = ?,
+        established_year = ?, school_timings = ?, google_map_url = ?,
         updated_at = ?
     WHERE id = 1
   `).run(
@@ -321,204 +626,23 @@ export function updateSchoolSettings(patch) {
     next.whatsapp_template_absent,
     next.whatsapp_template_admission,
     next.whatsapp_template_notice,
+    next.campus_address,
+    next.academic_year,
+    next.hero_badge,
+    next.hero_title,
+    next.hero_subtitle,
+    next.hero_description,
+    next.admissions_open,
+    next.whatsapp_webhook_url,
+    next.whatsapp_webhook_secret,
+    next.principal_name,
+    next.principal_message,
+    next.affiliation_info,
+    next.established_year,
+    next.school_timings,
+    next.google_map_url,
     next.updated_at
   );
 
   return getSchoolSettings();
-}
-
-function seedInitialData() {
-  const now = new Date();
-  const todayStr = now.toISOString().slice(0, 10);
-
-  const studentsSeed = [
-    ['1041', 'SVN-0101', 'Aanya Gupta', 'Class 5', 'A', 'Rajesh Gupta', '+91 98112 45001', 2500],
-    ['1042', 'SVN-0102', 'Aarav Sharma', 'Class 5', 'A', 'Vivek Sharma', '+91 98765 43210', 2500],
-    ['1043', 'SVN-0103', 'Ishaan Roy', 'Class 5', 'A', 'Anirban Roy', '+91 98220 11223', 2500],
-    ['1044', 'SVN-0104', 'Meera Das', 'Class 5', 'A', 'Sunita Das', '+91 98330 44556', 2500],
-    ['1045', 'SVN-0105', 'Rohan Paul', 'Class 5', 'A', 'Deepak Paul', '+91 98440 77889', 2500],
-    ['1046', 'SVN-0106', 'Sara Khan', 'Class 5', 'A', 'Imran Khan', '+91 98550 99001', 2500],
-    ['1081', 'SVN-0118', 'Kabir Verma', 'Class 8', 'A', 'Manoj Verma', '+91 98100 22334', 3200],
-    ['1082', 'SVN-0119', 'Ananya Nair', 'Class 8', 'A', 'Priya Nair', '+91 98210 55667', 3200],
-    ['1101', 'SVN-0130', 'Devansh Patel', 'Class 10', 'A', 'Ramesh Patel', '+91 98980 12345', 3800],
-    ['1102', 'SVN-0131', 'Riya Joshi', 'Class 10', 'A', 'Kavita Joshi', '+91 98700 67890', 3800],
-  ];
-
-  const insertStudent = db.prepare(
-    `INSERT INTO students (roll_no, admission_no, student_name, class_name, section, parent_name, parent_whatsapp, monthly_fee)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-
-  for (const s of studentsSeed) {
-    insertStudent.run(...s);
-  }
-
-  const allStudents = db.prepare('SELECT * FROM students ORDER BY id').all();
-
-  const insertFee = db.prepare(
-    `INSERT INTO fee_invoices (student_id, billing_month, due_date, amount, status, upi_txn_ref, receipt_no, paid_at, reminder_count, last_reminded_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-
-  for (const st of allStudents) {
-    const isPaidSample = ['1041', '1043', '1081', '1101'].includes(st.roll_no);
-    if (isPaidSample) {
-      insertFee.run(
-        st.id,
-        'December 2026',
-        '2026-12-10',
-        st.monthly_fee,
-        'paid',
-        `UPI${st.roll_no}88412`,
-        `REC-SVN-${st.roll_no}-DEC`,
-        '2026-12-01T09:15:00.000Z',
-        1,
-        '2026-12-01T08:00:00.000Z'
-      );
-    } else {
-      insertFee.run(
-        st.id,
-        'December 2026',
-        '2026-12-10',
-        st.monthly_fee,
-        'pending',
-        null,
-        null,
-        null,
-        st.roll_no === '1042' ? 1 : 0,
-        st.roll_no === '1042' ? '2026-12-01T09:00:00.000Z' : null
-      );
-    }
-  }
-
-  const insertAttendance = db.prepare(
-    `INSERT INTO attendance (student_id, date, status, marked_at, alert_sent)
-     VALUES (?, ?, ?, ?, ?)`
-  );
-
-  for (const st of allStudents) {
-    if (st.class_name === 'Class 5') {
-      const status = st.roll_no === '1042' ? 'A' : 'P';
-      insertAttendance.run(st.id, todayStr, status, `${todayStr}T09:40:00.000Z`, 0);
-    }
-  }
-
-  const resultPresets = {
-    '1041': [
-      { subject: 'English', marks: 94, max: 100, grade: 'A+' },
-      { subject: 'Mathematics', marks: 91, max: 100, grade: 'A+' },
-      { subject: 'Science', marks: 88, max: 100, grade: 'A' },
-      { subject: 'Hindi', marks: 90, max: 100, grade: 'A+' },
-    ],
-    '1042': [
-      { subject: 'English', marks: 92, max: 100, grade: 'A+' },
-      { subject: 'Mathematics', marks: 95, max: 100, grade: 'A+' },
-      { subject: 'Science', marks: 90, max: 100, grade: 'A+' },
-      { subject: 'Hindi', marks: 87, max: 100, grade: 'A' },
-    ],
-    '1043': [
-      { subject: 'English', marks: 84, max: 100, grade: 'A' },
-      { subject: 'Mathematics', marks: 89, max: 100, grade: 'A' },
-      { subject: 'Science', marks: 86, max: 100, grade: 'A' },
-      { subject: 'Hindi', marks: 81, max: 100, grade: 'A' },
-    ],
-    '1044': [
-      { subject: 'English', marks: 96, max: 100, grade: 'A+' },
-      { subject: 'Mathematics', marks: 92, max: 100, grade: 'A+' },
-      { subject: 'Science', marks: 94, max: 100, grade: 'A+' },
-      { subject: 'Hindi', marks: 91, max: 100, grade: 'A+' },
-    ],
-    '1045': [
-      { subject: 'English', marks: 78, max: 100, grade: 'B+' },
-      { subject: 'Mathematics', marks: 82, max: 100, grade: 'A' },
-      { subject: 'Science', marks: 79, max: 100, grade: 'B+' },
-      { subject: 'Hindi', marks: 77, max: 100, grade: 'B+' },
-    ],
-    '1046': [
-      { subject: 'English', marks: 89, max: 100, grade: 'A' },
-      { subject: 'Mathematics', marks: 85, max: 100, grade: 'A' },
-      { subject: 'Science', marks: 88, max: 100, grade: 'A' },
-      { subject: 'Hindi', marks: 86, max: 100, grade: 'A' },
-    ],
-  };
-
-  const insertResult = db.prepare(
-    `INSERT INTO exam_results (student_id, exam_name, academic_year, subjects_json, total_marks, max_marks, percentage, grade, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-
-  for (const st of allStudents) {
-    const subjects = resultPresets[st.roll_no] || [
-      { subject: 'English', marks: 86, max: 100, grade: 'A' },
-      { subject: 'Mathematics', marks: 88, max: 100, grade: 'A' },
-      { subject: 'Science', marks: 84, max: 100, grade: 'A' },
-      { subject: 'Social Studies', marks: 85, max: 100, grade: 'A' },
-    ];
-    const total = subjects.reduce((sum, item) => sum + item.marks, 0);
-    const max = subjects.reduce((sum, item) => sum + item.max, 0);
-    const pct = Math.round((total / max) * 1000) / 10;
-    const grade = pct >= 90 ? 'A+' : pct >= 80 ? 'A' : pct >= 70 ? 'B+' : 'B';
-    insertResult.run(st.id, 'Annual Examination', '2026', JSON.stringify(subjects), total, max, pct, grade, 'PASS');
-  }
-
-  const insertAdmission = db.prepare(
-    `INSERT INTO admissions (application_no, student_name, class_name, parent_name, parent_whatsapp, dob, previous_school, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-  insertAdmission.run('SVN-0145', 'Vihaan Mehta', 'Class 3', 'Sandeep Mehta', '+91 98111 33445', '2018-04-14', 'Little Steps Academy', 'Verified', '2026-11-28T10:15:00.000Z');
-  insertAdmission.run('SVN-0146', 'Myra Kapoor', 'Class 6', 'Neha Kapoor', '+91 98222 77881', '2015-08-22', 'Sunrise Public School', 'Submitted', '2026-11-30T14:20:00.000Z');
-
-  const insertNotice = db.prepare(
-    `INSERT INTO notices (title, body, audience, channel, recipients_count, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  );
-  insertNotice.run(
-    'Admissions Open for Session 2026–27',
-    'Online admissions are now open for Nursery to Class 10. Submit the form on the portal for instant WhatsApp confirmation and application number.',
-    'All Parents',
-    'WhatsApp + Portal',
-    allStudents.length,
-    '2026-11-25T08:30:00.000Z'
-  );
-  insertNotice.run(
-    'Parent-Teacher Meeting & Fee Schedule',
-    'December tuition fee is due by 10 Dec 2026. Parents can pay directly via the UPI link received on WhatsApp and download instant PDF receipts.',
-    'All Parents',
-    'WhatsApp + Portal',
-    allStudents.length,
-    '2026-12-01T08:00:00.000Z'
-  );
-
-  const insertWa = db.prepare(
-    `INSERT INTO whatsapp_logs (recipient_name, recipient_phone, category, title, message_text, action_label, action_payload, attachment_name, attachment_url, delivery_mode, provider_status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-  insertWa.run(
-    'Vivek Sharma',
-    '+91 98765 43210',
-    'fee_reminder',
-    'Auto Fee Reminder',
-    'Namaste! Aarav Sharma ki December fees ₹2,500 due hai (Due Date: 10 Dec 2026). Pay instantly using the UPI button below.',
-    'Pay ₹2,500 via UPI',
-    'upi://pay?pa=svnpublicschool@upi&pn=SVN%20Public%20School&am=2500&cu=INR&tn=Fee%20Aarav%20Sharma',
-    null,
-    null,
-    'simulated',
-    'delivered',
-    '2026-12-01T09:00:00.000Z'
-  );
-  insertWa.run(
-    'Rajesh Gupta',
-    '+91 98112 45001',
-    'fee_receipt',
-    'Auto Fee Receipt',
-    'Thank you! Payment of ₹2,500 received for Aanya Gupta (December 2026). Official PDF receipt attached.',
-    'Download Receipt',
-    '/api/fees/1/receipt.pdf',
-    'Fee_Receipt_Dec_1041.pdf',
-    '/api/fees/1/receipt.pdf',
-    'simulated',
-    'delivered',
-    '2026-12-01T09:15:00.000Z'
-  );
 }

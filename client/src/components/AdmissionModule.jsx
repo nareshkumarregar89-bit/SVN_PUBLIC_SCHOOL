@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ClipboardList, Send, Sparkles } from 'lucide-react';
+import { CheckCircle2, ClipboardList, Edit3, Send, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import ModalDialog from './ModalDialog';
 import { WhatsAppPhonePreview } from './WhatsAppPhonePreview';
 
 const CLASSES = [
@@ -18,7 +19,10 @@ const CLASSES = [
   'Class 10',
 ];
 
-export default function AdmissionModule({ onDataChanged }) {
+export default function AdmissionModule({ role = 'guest', permissions = {}, admissionsOpen = true, onDataChanged }) {
+  const canViewLedger = role === 'admin' || (role === 'teacher' && permissions?.viewAdmissions);
+  const isAdmin = role === 'admin';
+
   const [admissions, setAdmissions] = useState([]);
   const [form, setForm] = useState({
     studentName: '',
@@ -32,8 +36,12 @@ export default function AdmissionModule({ onDataChanged }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [latestResult, setLatestResult] = useState(null);
+  const [editingItem, setEditingItem] = useState(null);
+  const [editForm, setEditForm] = useState({});
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const loadAdmissions = async () => {
+    if (!canViewLedger) return;
     try {
       const rows = await api.getAdmissions();
       setAdmissions(rows);
@@ -44,7 +52,7 @@ export default function AdmissionModule({ onDataChanged }) {
 
   useEffect(() => {
     loadAdmissions();
-  }, []);
+  }, [canViewLedger]);
 
   const validateField = (name, value) => {
     if (name === 'studentName' && !value.trim()) return 'Please enter the student full name.';
@@ -146,6 +154,42 @@ export default function AdmissionModule({ onDataChanged }) {
     }
   };
 
+  const openEditAdmission = (item) => {
+    setEditingItem(item);
+    setEditForm({
+      studentName: item.student_name,
+      className: item.class_name,
+      parentName: item.parent_name,
+      parentWhatsapp: item.parent_whatsapp,
+      dob: item.dob || '',
+      previousSchool: item.previous_school || '',
+      status: item.status,
+    });
+  };
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    if (!editingItem) return;
+    setSavingEdit(true);
+    try {
+      await api.updateAdmission(editingItem.id, editForm);
+      setEditingItem(null);
+      await loadAdmissions();
+      onDataChanged?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteAdmission = async (item) => {
+    if (!window.confirm(`Delete admission application ${item.application_no} (${item.student_name})?`)) return;
+    await api.deleteAdmission(item.id);
+    await loadAdmissions();
+    onDataChanged?.();
+  };
+
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -163,9 +207,14 @@ export default function AdmissionModule({ onDataChanged }) {
         </div>
       </div>
 
-      <div className="grid gap-8 lg:grid-cols-12">
-        {/* Form Card */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-7">
+      {!admissionsOpen && !isAdmin ? (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm font-medium text-amber-900">
+          Online admissions are currently closed by School Admin. Please contact the school office for details.
+        </div>
+      ) : (
+        <div className="grid gap-8 lg:grid-cols-12">
+          {/* Form Card */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-7">
           <h2 id="admission-form-heading" className="font-display text-lg font-bold text-slate-900">
             New Student Application
           </h2>
@@ -352,77 +401,171 @@ export default function AdmissionModule({ onDataChanged }) {
             emptyHint="Fill & submit the admission form on the left to watch SVN Public School auto-send the Application Number on WhatsApp."
           />
         </aside>
-      </div>
-
-      {/* Applications Ledger */}
-      <section className="space-y-3">
-        <h2 className="font-display text-lg font-bold text-slate-900">Recent Admission Applications</h2>
-        <div tabIndex={0} role="region" aria-label="Admission Applications" className="table-wrapper">
-          <table className="svn-table">
-            <thead>
-              <tr>
-                <th>App No</th>
-                <th>Student</th>
-                <th>Class</th>
-                <th>Parent & WhatsApp</th>
-                <th>Status</th>
-                <th>Office Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {admissions.map((item) => (
-                <tr key={item.id}>
-                  <th className="font-mono text-blue-700">{item.application_no}</th>
-                  <td data-label="Student" className="font-semibold text-slate-900">
-                    {item.student_name}
-                  </td>
-                  <td data-label="Class">{item.class_name}</td>
-                  <td data-label="Parent">
-                    <div>{item.parent_name}</div>
-                    <div className="text-xs text-slate-500">{item.parent_whatsapp}</div>
-                  </td>
-                  <td data-label="Status">
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                        item.status === 'Enrolled'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : item.status === 'Verified'
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {item.status}
-                    </span>
-                  </td>
-                  <td data-label="Office Action">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label={`Update status for ${item.student_name}`}
-                        value={item.status}
-                        onChange={(e) => handleStatusChange(item.id, e.target.value)}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        <option value="Submitted">Submitted</option>
-                        <option value="Verified">Verified</option>
-                        <option value="Enrolled">Enrolled</option>
-                      </select>
-                      {item.status !== 'Enrolled' && (
-                        <button
-                          type="button"
-                          onClick={() => handleEnroll(item)}
-                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                        >
-                          Enroll Now
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </div>
-      </section>
+      )}
+
+      {/* Applications Ledger (Admin & Permitted Staff Only) */}
+      {canViewLedger && (
+        <section className="space-y-3">
+          <h2 className="font-display text-lg font-bold text-slate-900">
+            Admission Applications ({admissions.length})
+          </h2>
+          <div tabIndex={0} role="region" aria-label="Admission Applications" className="table-wrapper">
+            <table className="svn-table">
+              <thead>
+                <tr>
+                  <th>App No</th>
+                  <th>Student</th>
+                  <th>Class</th>
+                  <th>Parent & WhatsApp</th>
+                  <th>Status</th>
+                  {isAdmin && <th>Office Action</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {admissions.map((item) => (
+                  <tr key={item.id}>
+                    <th className="font-mono text-blue-700">{item.application_no}</th>
+                    <td data-label="Student" className="font-semibold text-slate-900">
+                      {item.student_name}
+                    </td>
+                    <td data-label="Class">{item.class_name}</td>
+                    <td data-label="Parent">
+                      <div>{item.parent_name}</div>
+                      <div className="text-xs text-slate-500">{item.parent_whatsapp}</div>
+                    </td>
+                    <td data-label="Status">
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                          item.status === 'Enrolled'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : item.status === 'Verified'
+                              ? 'bg-blue-100 text-blue-800'
+                              : item.status === 'Rejected'
+                                ? 'bg-red-100 text-red-800'
+                                : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {item.status}
+                      </span>
+                    </td>
+                    {isAdmin && (
+                      <td data-label="Office Action">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label={`Update status for ${item.student_name}`}
+                            value={item.status}
+                            onChange={(e) => handleStatusChange(item.id, e.target.value)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                          >
+                            <option value="Submitted">Submitted</option>
+                            <option value="Verified">Verified</option>
+                            <option value="Enrolled">Enrolled</option>
+                            <option value="Rejected">Rejected</option>
+                          </select>
+                          {item.status !== 'Enrolled' && (
+                            <button
+                              type="button"
+                              onClick={() => handleEnroll(item)}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                            >
+                              Enroll Now
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openEditAdmission(item)}
+                            aria-label={`Edit ${item.student_name}`}
+                            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAdmission(item)}
+                            aria-label={`Delete ${item.student_name}`}
+                            className="rounded-lg border border-red-200 bg-white p-1.5 text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Admin Edit Admission Modal */}
+      <ModalDialog
+        open={Boolean(editingItem)}
+        onClose={() => setEditingItem(null)}
+        titleId="edit-adm-title"
+        title={editingItem ? `Edit Application ${editingItem.application_no}` : 'Edit Application'}
+      >
+        {editingItem && (
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Student Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.studentName || ''}
+                  onChange={(e) => setEditForm((p) => ({ ...p, studentName: e.target.value }))}
+                  className="svn-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Class</label>
+                <select
+                  value={editForm.className || 'Class 5'}
+                  onChange={(e) => setEditForm((p) => ({ ...p, className: e.target.value }))}
+                  className="svn-input"
+                >
+                  {CLASSES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Parent Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.parentName || ''}
+                  onChange={(e) => setEditForm((p) => ({ ...p, parentName: e.target.value }))}
+                  className="svn-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Parent WhatsApp</label>
+                <input
+                  type="tel"
+                  required
+                  value={editForm.parentWhatsapp || ''}
+                  onChange={(e) => setEditForm((p) => ({ ...p, parentWhatsapp: e.target.value }))}
+                  className="svn-input"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingEdit}
+              className="min-h-11 w-full rounded-xl bg-blue-700 px-5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60"
+            >
+              {savingEdit ? 'Saving...' : 'Save Application Changes'}
+            </button>
+          </form>
+        )}
+      </ModalDialog>
     </div>
   );
 }

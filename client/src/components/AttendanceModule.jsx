@@ -30,7 +30,11 @@ const CLASS_OPTIONS = [
   'Class 10',
 ];
 
-export default function AttendanceModule({ onDataChanged, onOpenHolidays }) {
+export default function AttendanceModule({ role = 'admin', permissions = {}, user, onDataChanged, onOpenHolidays }) {
+  const isAdmin = role === 'admin';
+  const canMark = isAdmin || (role === 'teacher' && permissions?.markAttendance);
+  const canSendWhatsapp = isAdmin || (role === 'teacher' && permissions?.sendAbsentWhatsapp);
+
   const today = new Date().toISOString().slice(0, 10);
   const [mode, setMode] = useState('absent-only'); // 'absent-only' | 'full-roll'
   const [date, setDate] = useState(today);
@@ -47,7 +51,11 @@ export default function AttendanceModule({ onDataChanged, onOpenHolidays }) {
   const [absentees, setAbsentees] = useState([]);
 
   // Full roll call state (optional tab)
-  const [rollClass, setRollClass] = useState('Class 5');
+  const initialClass =
+    !isAdmin && !permissions?.viewAllClasses && user?.assignedClasses?.length && user.assignedClasses[0] !== 'All'
+      ? user.assignedClasses[0]
+      : 'Class 5';
+  const [rollClass, setRollClass] = useState(initialClass);
   const [rollStudents, setRollStudents] = useState([]);
 
   const [loading, setLoading] = useState(true);
@@ -59,9 +67,9 @@ export default function AttendanceModule({ onDataChanged, onOpenHolidays }) {
     setLoading(true);
     try {
       const [studentsList, absData, fullRollData] = await Promise.all([
-        api.getStudents(),
-        api.getAbsentees(date),
-        api.getAttendance(rollClass, date),
+        api.getStudents().catch(() => []),
+        api.getAbsentees(date).catch(() => ({ absentees: [] })),
+        api.getAttendance(rollClass, date).catch(() => ({ students: [] })),
       ]);
       setAllStudents(studentsList);
       setAbsentees(absData.absentees || []);
@@ -177,6 +185,11 @@ export default function AttendanceModule({ onDataChanged, onOpenHolidays }) {
     }
     return true;
   });
+
+  const availableClasses =
+    isAdmin || permissions?.viewAllClasses || !user?.assignedClasses?.length || user.assignedClasses.includes('All')
+      ? CLASS_OPTIONS.filter((c) => c !== 'All')
+      : user.assignedClasses;
 
   const absentIdsToday = new Set(absentees.map((a) => a.student_id));
 
@@ -402,16 +415,20 @@ export default function AttendanceModule({ onDataChanged, onOpenHolidays }) {
 
               <button
                 type="submit"
-                disabled={submittingAbsent || holidayInfo?.isHoliday}
+                disabled={submittingAbsent || holidayInfo?.isHoliday || !canMark}
                 className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
                 <span>
-                  {holidayInfo?.isHoliday
-                    ? `Holiday (${holidayInfo.title}) — Absent Alerts Paused`
-                    : submittingAbsent
-                      ? 'Saving & Sending WhatsApp...'
-                      : 'Mark Absent & Auto-Send Parent WhatsApp'}
+                  {!canMark
+                    ? 'Attendance Marking Disabled by Admin'
+                    : holidayInfo?.isHoliday
+                      ? `Holiday (${holidayInfo.title}) — Absent Alerts Paused`
+                      : submittingAbsent
+                        ? 'Saving & Sending WhatsApp...'
+                        : canSendWhatsapp
+                          ? 'Mark Absent & Auto-Send Parent WhatsApp'
+                          : 'Save Absent Attendance (WhatsApp Disabled by Admin)'}
                 </span>
               </button>
             </form>
@@ -443,31 +460,35 @@ export default function AttendanceModule({ onDataChanged, onOpenHolidays }) {
                   onChange={(e) => setRollClass(e.target.value)}
                   className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-900"
                 >
-                  {CLASS_OPTIONS.filter((c) => c !== 'All').map((c) => (
+                  {availableClasses.map((c) => (
                     <option key={c} value={c}>
                       {c}-A
                     </option>
                   ))}
                 </select>
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleSaveFullRoll}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
-                >
-                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Save</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTriggerFullRollAlerts}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800"
-                >
-                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Alert Absentees</span>
-                </button>
-              </div>
+              {canMark && (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveFullRoll}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                  >
+                    <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Save</span>
+                  </button>
+                  {canSendWhatsapp && (
+                    <button
+                      type="button"
+                      onClick={handleTriggerFullRollAlerts}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800"
+                    >
+                      <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Alert Absentees</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {loading ? (

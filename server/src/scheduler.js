@@ -1,4 +1,4 @@
-import { db, getSchoolSettings, checkHoliday } from './db.js';
+import { db, getSchoolSettings, checkHoliday, pruneExpiredAuthRecords } from './db.js';
 import { buildUpiLink, sendAutomatedWhatsApp } from './whatsapp.js';
 
 function getLocalTodayAndHHMM() {
@@ -143,6 +143,7 @@ export function startDailyFeeScheduler() {
 
   const tick = async () => {
     try {
+      pruneExpiredAuthRecords();
       const settings = getSchoolSettings();
       if (!settings?.auto_fee_reminder_enabled) return;
 

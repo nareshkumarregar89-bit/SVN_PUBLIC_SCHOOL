@@ -8,8 +8,12 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 24.2.0
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
       - key: ADMIN_PASSCODE
-        value: svn2026
+        sync: false
       - key: UPI_VPA
         value: svnpublicschool@upi
       - key: UPI_PAYEE_NAME

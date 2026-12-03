@@ -17,7 +17,8 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-export default function HolidaysModule({ onDataChanged }) {
+export default function HolidaysModule({ role = 'guest', permissions = {}, onDataChanged }) {
+  const canManage = role === 'admin' || (role === 'teacher' && permissions?.manageHolidays);
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-indexed
@@ -159,20 +160,27 @@ export default function HolidaysModule({ onDataChanged }) {
           </p>
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={sundayEnabled}
-          onClick={handleToggleSunday}
-          className={`inline-flex min-h-12 items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-sm font-bold shadow-xs transition ${
-            sundayEnabled
-              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-              : 'border-slate-300 bg-white text-slate-700'
-          }`}
-        >
-          <ShieldCheck className={`h-5 w-5 ${sundayEnabled ? 'text-emerald-600' : 'text-slate-400'}`} aria-hidden="true" />
-          <span>Every Sunday Auto-Holiday: {sundayEnabled ? 'ON ✓' : 'OFF'}</span>
-        </button>
+        {canManage ? (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={sundayEnabled}
+            onClick={handleToggleSunday}
+            className={`inline-flex min-h-12 items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-sm font-bold shadow-xs transition ${
+              sundayEnabled
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                : 'border-slate-300 bg-white text-slate-700'
+            }`}
+          >
+            <ShieldCheck className={`h-5 w-5 ${sundayEnabled ? 'text-emerald-600' : 'text-slate-400'}`} aria-hidden="true" />
+            <span>Every Sunday Auto-Holiday: {sundayEnabled ? 'ON ✓' : 'OFF'}</span>
+          </button>
+        ) : (
+          <span className="inline-flex min-h-11 items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900">
+            <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+            <span>Sunday Weekly Off: {sundayEnabled ? 'Active' : 'Off'}</span>
+          </span>
+        )}
       </div>
 
       {banner && (
@@ -194,7 +202,7 @@ export default function HolidaysModule({ onDataChanged }) {
 
       <div className="grid gap-8 lg:grid-cols-12">
         {/* Monthly Calendar Grid */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
+        <section className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-xs ${canManage ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-lg font-bold text-slate-900">{monthLabel}</h2>
             <div className="flex items-center gap-1.5">
@@ -280,8 +288,9 @@ export default function HolidaysModule({ onDataChanged }) {
           </div>
         </section>
 
-        {/* Add Festival / Leave Form */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-5">
+        {/* Add Festival / Leave Form (Admin / Authorized Teacher Only) */}
+        {canManage && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-5">
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-amber-600" aria-hidden="true" />
             <h2 className="font-display text-lg font-bold text-slate-900">Declare Festival / Leave</h2>
@@ -370,6 +379,7 @@ export default function HolidaysModule({ onDataChanged }) {
             </button>
           </form>
         </section>
+        )}
       </div>
 
       {/* Declared Holidays List */}
@@ -401,14 +411,16 @@ export default function HolidaysModule({ onDataChanged }) {
                   <p className="mt-1 font-bold text-slate-900">{h.title}</p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleDeleteHoliday(h)}
-                  aria-label={`Remove ${h.title} holiday`}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteHoliday(h)}
+                    aria-label={`Remove ${h.title} holiday`}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             ))}
           </div>

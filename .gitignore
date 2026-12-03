@@ -10,10 +10,12 @@ client/dist/
 *.env
 !*.env.example
 
-# Local SQLite database & WAL files
+# Local SQLite database, WAL files & WhatsApp Web session keys
 server/data/*.db
 server/data/*.db-wal
 server/data/*.db-shm
+server/data/wa-session/
+server/data/wa-session-*
 
 # Reference video & OS artifacts
 *.mp4
