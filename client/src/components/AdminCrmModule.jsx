@@ -1110,7 +1110,57 @@ export default function AdminCrmModule({ onDataChanged }) {
                   </select>
                   <input type="date" value={galleryForm.eventDate} onChange={(e) => setGalleryForm((p) => ({ ...p, eventDate: e.target.value }))} className="svn-input" />
                 </div>
-                <input type="url" placeholder="Image URL (optional)" value={galleryForm.imageUrl} onChange={(e) => setGalleryForm((p) => ({ ...p, imageUrl: e.target.value }))} className="svn-input" />
+                <div className="space-y-2">
+                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3 py-2.5 text-xs font-bold text-blue-800 hover:bg-blue-50">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const img = new Image();
+                          img.onload = () => {
+                            const maxW = 1000;
+                            const scale = img.width > maxW ? maxW / img.width : 1;
+                            const canvas = document.createElement('canvas');
+                            canvas.width = Math.round(img.width * scale);
+                            canvas.height = Math.round(img.height * scale);
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                            const compressed = canvas.toDataURL('image/jpeg', 0.78);
+                            setGalleryForm((p) => ({ ...p, imageUrl: compressed }));
+                          };
+                          img.src = String(reader.result || '');
+                        };
+                        reader.readAsDataURL(file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <span>📷 Upload Photo from Phone / PC</span>
+                  </label>
+
+                  {galleryForm.imageUrl?.startsWith('data:image/') ? (
+                    <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2">
+                      <img src={galleryForm.imageUrl} alt="Preview" className="h-12 w-12 rounded-lg object-cover border border-slate-200" />
+                      <div className="min-w-0 flex-1 text-xs">
+                        <p className="font-bold text-emerald-900">✓ Photo ready to upload</p>
+                        <p className="text-[11px] text-emerald-700">Auto-compressed for fast loading</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setGalleryForm((p) => ({ ...p, imageUrl: '' }))}
+                        className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <input type="url" placeholder="Or paste Image URL (optional)" value={galleryForm.imageUrl} onChange={(e) => setGalleryForm((p) => ({ ...p, imageUrl: e.target.value }))} className="svn-input" />
+                  )}
+                </div>
                 <textarea placeholder="Short description..." value={galleryForm.description} onChange={(e) => setGalleryForm((p) => ({ ...p, description: e.target.value }))} className="svn-input" />
                 <button type="submit" className="min-h-11 w-full rounded-xl bg-blue-700 px-4 text-xs font-bold text-white hover:bg-blue-800">
                   + Add Gallery Item

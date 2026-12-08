@@ -113,7 +113,7 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: '1536kb' }));
 
 // CSRF protection for cookie-authenticated state-changing requests
 app.use('/api', (req, res, next) => {
@@ -3170,14 +3170,19 @@ app.post('/api/gallery', requireRole('admin'), async (req, res) => {
   const cleanImg = String(imageUrl || '').trim();
   if (cleanImg) {
     const isRel = cleanImg.startsWith('/');
-    if (!isRel) {
+    const isDataImg = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(cleanImg);
+    if (isDataImg) {
+      if (cleanImg.length > 900_000) {
+        return res.status(400).json({ error: 'Uploaded image is too large (max ~650 KB after compression).' });
+      }
+    } else if (!isRel) {
       try {
         const u = new URL(cleanImg);
         if (u.protocol !== 'https:' && u.protocol !== 'http:') {
           return res.status(400).json({ error: 'Image URL must start with https://, http://, or /.' });
         }
       } catch {
-        return res.status(400).json({ error: 'Please enter a valid image URL.' });
+        return res.status(400).json({ error: 'Please enter a valid image URL or upload an image file.' });
       }
     }
   }
@@ -3193,11 +3198,14 @@ app.post('/api/gallery', requireRole('admin'), async (req, res) => {
       eventDate?.trim() || new Date().toISOString().slice(0, 10),
       new Date().toISOString()
     );
-  res.status(201).json(await db.prepare('SELECT * FROM gallery_items WHERE id = ?').get(info.lastInsertRowid));
+  const createdGallery = await db.prepare('SELECT * FROM gallery_items WHERE id = ?').get(info.lastInsertRowid);
+  void syncRecordToFirestore('gallery_items', createdGallery.id, createdGallery);
+  res.status(201).json(createdGallery);
 });
 
 app.delete('/api/gallery/:id', requireRole('admin'), async (req, res) => {
   await db.prepare('DELETE FROM gallery_items WHERE id = ?').run(req.params.id);
+  void deleteRecordFromFirestore('gallery_items', req.params.id);
   res.json({ ok: true });
 });
 
