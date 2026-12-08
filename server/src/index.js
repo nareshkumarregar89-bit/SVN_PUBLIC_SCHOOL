@@ -1517,6 +1517,7 @@ app.post('/api/students', requireAuth, async (req, res) => {
     );
 
   const student = await db.prepare('SELECT * FROM students WHERE id = ?').get(info.lastInsertRowid);
+  void syncRecordToFirestore('students', student.id, student);
 
   let createdInvoice = null;
   if (createInitialFee && feeAmount > 0 && isAdminUser) {
@@ -1527,6 +1528,7 @@ app.post('/api/students', requireAuth, async (req, res) => {
       )
       .run(student.id, billingMonth.trim() || 'December 2026', dueDate || '2026-12-10', feeAmount);
     createdInvoice = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(invInfo.lastInsertRowid);
+    void syncRecordToFirestore('fee_invoices', createdInvoice.id, createdInvoice);
   }
 
   let whatsappLog = null;
@@ -1802,6 +1804,8 @@ app.post('/api/fees', requireRole('admin'), async (req, res) => {
     const info = await insertInv.run(st.id, billingMonth.trim(), dueDate.trim(), finalAmount);
     const invId = info.lastInsertRowid;
     created.push(invId);
+    const invRow = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(invId);
+    if (invRow) void syncRecordToFirestore('fee_invoices', invId, invRow);
 
     if (sendWhatsappReminder) {
       const upiLink = await buildUpiLink({
