@@ -580,13 +580,16 @@ export default function App() {
 
       {/* PWA Update Now + Install App + Push Notifications Bar */}
       {pwaUpdateAvailable && (
-        <div className="border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 sm:px-6 lg:px-10">
+        <div className="border-b border-amber-300/80 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 px-4 py-2.5 text-xs text-amber-950 shadow-2xs sm:px-6 lg:px-10">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold">✨ New App Update Available — Latest features &amp; fixes ready!</span>
+            <span className="flex items-center gap-2 font-bold">
+              <span className="inline-flex h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+              New App Update Available — Latest features &amp; fixes ready!
+            </span>
             <button
               type="button"
               onClick={applyAppUpdate}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 font-bold text-white shadow-xs hover:bg-amber-700"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 px-3.5 py-1.5 font-bold text-white shadow-sm transition active:scale-95 hover:from-amber-700 hover:to-orange-700"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Update Now</span>
@@ -596,13 +599,16 @@ export default function App() {
       )}
 
       {!pwaBannerDismissed && (pwaInstallAvailable || pushPerm === 'default' || isIosSafari()) && (
-        <div className="border-b border-blue-200 bg-blue-50/90 px-4 py-2 text-xs text-blue-950 sm:px-6 lg:px-10">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold">
-                📱 {isIosSafari()
+        <div className="border-b border-blue-200/80 bg-gradient-to-r from-blue-50 via-indigo-50/80 to-emerald-50/60 px-4 py-2.5 text-xs text-slate-900 backdrop-blur-sm sm:px-6 lg:px-10">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-sm text-white shadow-xs">
+                📱
+              </span>
+              <span className="font-semibold leading-snug text-slate-800">
+                {isIosSafari()
                   ? 'iPhone App: Safari Share (□↑) → "Add to Home Screen" tap karein, phir Notifications ON karein.'
-                  : 'Install SVN School App & enable instant mobile notifications for Notices, Homework, Attendance & Fees.'}
+                  : 'SVN School App install karein aur Notices, Homework, Attendance & Fees ke instant notifications paayein.'}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -613,7 +619,7 @@ export default function App() {
                     const ok = await promptInstallApp();
                     if (ok) setPwaInstallAvailable(false);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 font-bold text-white hover:bg-blue-800"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 font-bold text-white shadow-xs transition active:scale-95 hover:bg-blue-800"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Install App</span>
@@ -634,7 +640,7 @@ export default function App() {
                       setPushBusy(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 font-bold text-white shadow-xs transition active:scale-95 hover:bg-emerald-700 disabled:opacity-60"
                 >
                   <Bell className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{pushBusy ? 'Enabling...' : 'Allow Notifications'}</span>
@@ -644,7 +650,7 @@ export default function App() {
                 type="button"
                 aria-label="Dismiss app prompt"
                 onClick={() => setPwaBannerDismissed(true)}
-                className="rounded-lg p-1 text-blue-700 hover:bg-blue-100"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-white/70 hover:text-slate-800"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -743,7 +749,7 @@ export default function App() {
       {role === 'parent' && (
         <nav
           aria-label="Parent Mobile Navigation"
-          className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 py-1.5 backdrop-blur-md md:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200/90 bg-white/95 px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_-6px_rgba(15,23,42,0.12)] backdrop-blur-md md:hidden"
         >
           {[
             { id: 'all', tab: 'parent-portal', label: 'Dashboard', icon: Home },
@@ -765,8 +771,8 @@ export default function App() {
                   if (btn.tab === 'parent-portal') setParentSection(btn.id);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[10px] font-bold ${
-                  active ? 'text-blue-700' : 'text-slate-500'
+                className={`flex flex-col items-center gap-0.5 rounded-xl px-3.5 py-1.5 text-[10px] font-bold transition active:scale-95 ${
+                  active ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <Icon className="h-4 w-4" aria-hidden="true" />
@@ -777,8 +783,49 @@ export default function App() {
         </nav>
       )}
 
+      {/* Mobile Bottom Navigation Bar for Staff (Admin & Teachers) */}
+      {isStaff && (
+        <nav
+          aria-label="Staff Mobile Navigation"
+          className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200/90 bg-white/95 px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_-6px_rgba(15,23,42,0.12)] backdrop-blur-md lg:hidden"
+        >
+          {[
+            { id: 'home', label: 'Dashboard', icon: LayoutDashboard },
+            { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
+            ...(role === 'admin' || permissions?.viewStudents ? [{ id: 'students', label: 'Students', icon: Users }] : []),
+            ...(role === 'admin' || permissions?.viewFees ? [{ id: 'fees', label: 'Fees', icon: IndianRupee }] : []),
+          ].map((btn) => {
+            const Icon = btn.icon;
+            const active = activeTab === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => handleNavigate(btn.id)}
+                className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[10px] font-bold transition active:scale-95 ${
+                  active ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                <span>{btn.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[10px] font-bold transition active:scale-95 ${
+              mobileMenuOpen ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Menu className="h-4 w-4" aria-hidden="true" />
+            <span>Menu</span>
+          </button>
+        </nav>
+      )}
+
       {/* Footer */}
-      <footer className="border-t border-slate-200 bg-white/90 py-6 text-center text-xs text-slate-500">
+      <footer className={`border-t border-slate-200 bg-white/90 py-6 text-center text-xs text-slate-500 ${role === 'parent' || isStaff ? 'pb-22 lg:pb-6' : ''}`}>
         <div className="w-full px-4 sm:px-6 lg:px-10">
           <p className="font-semibold text-slate-700">
             {publicConfig.schoolName || 'SVN Public School'} — Complete School Website & Role-Based CRM
