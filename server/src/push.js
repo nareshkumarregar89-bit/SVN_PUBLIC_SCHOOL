@@ -1,6 +1,9 @@
-import webpush from 'web-push';
+import { createRequire } from 'node:module';
 import { db, getSchoolSettings } from './db.js';
 import { deleteRecordFromFirestore, syncRecordToFirestore } from './firebase.js';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push');
 
 let cachedKeys = null;
 
