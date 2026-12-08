@@ -719,7 +719,7 @@ app.put('/api/crm/users/:id', requireRole('admin'), async (req, res) => {
 
   // Prevent deactivating last active admin
   if (existing.role === 'admin' && isActive === false) {
-    const activeAdmins = await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND is_active = 1").get().cnt;
+    const activeAdmins = (await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND is_active = 1").get())?.cnt ?? 0;
     if (activeAdmins <= 1) {
       return res.status(400).json({ error: 'At least one active Admin account must remain.' });
     }
@@ -765,7 +765,7 @@ app.delete('/api/crm/users/:id', requireRole('admin'), async (req, res) => {
     return res.status(400).json({ error: 'You cannot delete your own logged-in Admin account.' });
   }
   if (existing.role === 'admin') {
-    const adminCount = await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'").get().cnt;
+    const adminCount = (await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'").get())?.cnt ?? 0;
     if (adminCount <= 1) {
       return res.status(400).json({ error: 'Cannot delete the last Admin account.' });
     }
@@ -967,7 +967,7 @@ app.post('/api/settings/test-whatsapp', requireRole('admin'), async (req, res) =
 app.get('/api/overview', async (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const todayHoliday = await checkHoliday(today);
-  const noticesCount = await db.prepare('SELECT COUNT(*) AS cnt FROM notices').get().cnt;
+  const noticesCount = (await db.prepare('SELECT COUNT(*) AS cnt FROM notices').get())?.cnt ?? 0;
 
   if (!req.auth?.authenticated) {
     return res.json({
@@ -988,11 +988,11 @@ app.get('/api/overview', async (req, res) => {
           .get(...childIds)
       : { cnt: 0, total: 0 };
     const absentCount = childIds.length
-      ? await db
+      ? ((await db
           .prepare(
             `SELECT COUNT(*) AS cnt FROM attendance WHERE status = 'A' AND student_id IN (${placeholders})`
           )
-          .get(...childIds).cnt
+          .get(...childIds))?.cnt ?? 0)
       : 0;
     return res.json({
       role: 'parent',
@@ -1011,11 +1011,11 @@ app.get('/api/overview', async (req, res) => {
     const scopedIds = scopedStudents.map((s) => s.id);
     const placeholders = scopedIds.map(() => '?').join(',');
     const absentToday = scopedIds.length
-      ? await db
+      ? ((await db
           .prepare(
             `SELECT COUNT(*) AS cnt FROM attendance WHERE date = ? AND status = 'A' AND student_id IN (${placeholders})`
           )
-          .get(today, ...scopedIds).cnt
+          .get(today, ...scopedIds))?.cnt ?? 0)
       : 0;
 
     let pendingFeesCount = 0;
@@ -1042,19 +1042,20 @@ app.get('/api/overview', async (req, res) => {
   }
 
   // Admin full overview
-  const totalStudents = await db.prepare('SELECT COUNT(*) AS cnt FROM students').get().cnt;
-  const totalTeachers = await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'teacher' AND is_active = 1").get().cnt;
-  const totalAdmissions = await db.prepare('SELECT COUNT(*) AS cnt FROM admissions').get().cnt;
+  const totalStudents = (await db.prepare('SELECT COUNT(*) AS cnt FROM students').get())?.cnt ?? 0;
+  const totalTeachers = (await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'teacher' AND is_active = 1").get())?.cnt ?? 0;
+  const totalAdmissions = (await db.prepare('SELECT COUNT(*) AS cnt FROM admissions').get())?.cnt ?? 0;
   const pendingFees = await db
     .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM fee_invoices WHERE status = 'pending'")
     .get();
   const paidFees = await db
     .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM fee_invoices WHERE status = 'paid'")
     .get();
-  const absentToday = await db
-    .prepare("SELECT COUNT(*) AS cnt FROM attendance WHERE date = ? AND status = 'A'")
-    .get(today).cnt;
-  const whatsappCount = await db.prepare('SELECT COUNT(*) AS cnt FROM whatsapp_logs').get().cnt;
+  const absentToday =
+    (await db
+      .prepare("SELECT COUNT(*) AS cnt FROM attendance WHERE date = ? AND status = 'A'")
+      .get(today))?.cnt ?? 0;
+  const whatsappCount = (await db.prepare('SELECT COUNT(*) AS cnt FROM whatsapp_logs').get())?.cnt ?? 0;
 
   res.json({
     role: 'admin',
@@ -2218,10 +2219,8 @@ app.post('/api/attendance/send-absent-alerts', requireRole('admin', 'teacher'), 
 
   const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
-  const absentees = await db
-    .prepare(query)
-    .all(...params)
-    .filter((item) => teacherCanAccessClass(req.auth, item.class_name));
+  const absenteeRows = await db.prepare(query).all(...params);
+  const absentees = absenteeRows.filter((item) => teacherCanAccessClass(req.auth, item.class_name));
   const logs = [];
 
   for (const item of absentees) {
