@@ -139,6 +139,7 @@ function sanitizeForFirestore(collectionName, record) {
 export async function syncRecordToFirestore(collectionName, docId, record) {
   const fsDb = getFirestore();
   if (!fsDb || docId === undefined || docId === null) return false;
+  if (Date.now() < quotaPausedUntil) return false;
   try {
     const payload = sanitizeForFirestore(collectionName, record);
     await fsDb.collection(collectionName).doc(String(docId)).set(payload, { merge: true });
@@ -146,8 +147,15 @@ export async function syncRecordToFirestore(collectionName, docId, record) {
     lastSyncError = null;
     return true;
   } catch (err) {
-    lastSyncError = `${collectionName}/${docId}: ${err.message}`;
-    console.warn(`[FIREBASE] Sync error (${collectionName}/${docId}):`, err.message);
+    if (isQuotaError(err)) {
+      if (Date.now() >= quotaPausedUntil) {
+        quotaPausedUntil = Date.now() + 30 * 60_000;
+        console.warn('[FIREBASE] Firestore daily quota reached; pausing Firestore sync for 30 minutes.');
+      }
+    } else {
+      lastSyncError = `${collectionName}/${docId}: ${err.message}`;
+      console.warn(`[FIREBASE] Sync error (${collectionName}/${docId}):`, err.message);
+    }
     return false;
   }
 }
@@ -341,8 +349,10 @@ export async function saveWaSessionToFirestore(sessionDir) {
     return true;
   } catch (err) {
     if (isQuotaError(err)) {
-      quotaPausedUntil = Date.now() + 15 * 60_000;
-      console.warn('[FIREBASE] Firestore daily quota reached; pausing WA session backup for 15 minutes.');
+      if (Date.now() >= quotaPausedUntil) {
+        quotaPausedUntil = Date.now() + 30 * 60_000;
+        console.warn('[FIREBASE] Firestore daily quota reached; pausing WA session backup for 30 minutes.');
+      }
     } else {
       console.warn('[FIREBASE] Failed to backup WA session:', err.message);
     }
