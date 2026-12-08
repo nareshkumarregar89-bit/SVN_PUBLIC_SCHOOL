@@ -159,10 +159,20 @@ export default function ParentPortalModule({
               {activeChild ? `${activeChild.student_name} — ${activeChild.class_name}-${activeChild.section}` : 'My Child Dashboard'}
             </h1>
             {activeChild && (
-              <p className="mt-1 text-sm text-blue-100">
-                Roll No: <span className="font-mono font-bold text-white">{activeChild.roll_no}</span> • Admission No:{' '}
-                <span className="font-mono font-bold text-white">{activeChild.admission_no}</span>
-              </p>
+              <div className="mt-1.5 space-y-1 text-sm text-blue-100">
+                <p>
+                  Roll No: <span className="font-mono font-bold text-white">{activeChild.roll_no}</span> • SR No:{' '}
+                  <span className="font-mono font-bold text-white">{activeChild.sr_no || activeChild.admission_no}</span>
+                  {activeChild.dob ? ` • DOB: ${activeChild.dob}` : ''}
+                </p>
+                {(activeChild.father_name || activeChild.mother_name || activeChild.address) && (
+                  <p className="text-xs text-blue-100/90">
+                    {activeChild.father_name ? `Father: ${activeChild.father_name}` : ''}
+                    {activeChild.mother_name ? ` • Mother: ${activeChild.mother_name}` : ''}
+                    {activeChild.address ? ` • ${activeChild.address}${activeChild.city ? `, ${activeChild.city}` : ''}` : ''}
+                  </p>
+                )}
+              </div>
             )}
           </div>
 

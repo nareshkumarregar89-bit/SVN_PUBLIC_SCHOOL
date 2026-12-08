@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
@@ -14,6 +15,12 @@ let configuredProjectId = null;
 let lastSyncAt = null;
 let lastSyncSummary = null;
 let lastSyncError = null;
+let quotaPausedUntil = 0;
+
+function isQuotaError(err) {
+  const msg = String(err?.message || '');
+  return err?.code === 8 || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('Quota exceeded');
+}
 
 function loadCredentialConfig() {
   const jsonEnv = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
@@ -293,35 +300,52 @@ export async function restoreFromFirestoreIfEmpty() {
 }
 
 /**
- * Backs up Baileys WhatsApp Web session files to Firestore so QR scan persists
- * across ephemeral container restarts (e.g. Render Free Tier).
+ * Backs up Baileys WhatsApp Web session files to Firestore as a single
+ * gzipped bundle document (1 write instead of hundreds of per-key writes).
  */
 export async function saveWaSessionToFirestore(sessionDir) {
   const fsDb = getFirestore();
   if (!fsDb || !fs.existsSync(sessionDir)) return false;
+  if (Date.now() < quotaPausedUntil) return false;
 
   try {
-    const files = fs.readdirSync(sessionDir).filter((f) => f.endsWith('.json'));
-    if (files.length === 0) return false;
+    const allFiles = fs.readdirSync(sessionDir).filter((f) => f.endsWith('.json'));
+    if (allFiles.length === 0) return false;
 
-    for (let i = 0; i < files.length; i += 400) {
-      const chunk = files.slice(i, i + 400);
-      const batch = fsDb.batch();
-      for (const file of chunk) {
-        const fullPath = path.join(sessionDir, file);
-        const content = fs.readFileSync(fullPath, 'utf8');
-        const docId = encodeURIComponent(file);
-        batch.set(
-          fsDb.collection('wa_auth_session').doc(docId),
-          { filename: file, content, updatedAt: FieldValue.serverTimestamp() },
-          { merge: true }
-        );
-      }
-      await batch.commit();
+    // Put creds.json first so it is always included
+    allFiles.sort((a, b) => (a === 'creds.json' ? -1 : b === 'creds.json' ? 1 : a.localeCompare(b)));
+
+    const bundle = {};
+    for (const file of allFiles) {
+      const fullPath = path.join(sessionDir, file);
+      bundle[file] = fs.readFileSync(fullPath, 'utf8');
     }
+
+    let gzBase64 = zlib.gzipSync(JSON.stringify(bundle)).toString('base64');
+    // Keep safely under Firestore's 1 MB document limit
+    if (gzBase64.length > 850_000) {
+      const minimal = {};
+      if (bundle['creds.json']) minimal['creds.json'] = bundle['creds.json'];
+      for (const file of allFiles) {
+        if (file === 'creds.json' || file.startsWith('app-state-sync-version-') || file.startsWith('session-')) {
+          minimal[file] = bundle[file];
+        }
+      }
+      gzBase64 = zlib.gzipSync(JSON.stringify(minimal)).toString('base64');
+    }
+
+    await fsDb
+      .collection('wa_auth_session')
+      .doc('bundle')
+      .set({ gzBase64, fileCount: Object.keys(bundle).length, updatedAt: FieldValue.serverTimestamp() });
     return true;
   } catch (err) {
-    console.warn('[FIREBASE] Failed to backup WA session:', err.message);
+    if (isQuotaError(err)) {
+      quotaPausedUntil = Date.now() + 15 * 60_000;
+      console.warn('[FIREBASE] Firestore daily quota reached; pausing WA session backup for 15 minutes.');
+    } else {
+      console.warn('[FIREBASE] Failed to backup WA session:', err.message);
+    }
     return false;
   }
 }
@@ -337,6 +361,26 @@ export async function restoreWaSessionFromFirestore(sessionDir) {
     if (fs.existsSync(path.join(sessionDir, 'creds.json'))) {
       return true;
     }
+
+    // Prefer single-document gzipped bundle
+    const bundleDoc = await fsDb.collection('wa_auth_session').doc('bundle').get();
+    if (bundleDoc.exists && bundleDoc.data()?.gzBase64) {
+      const jsonStr = zlib.gunzipSync(Buffer.from(bundleDoc.data().gzBase64, 'base64')).toString('utf8');
+      const filesMap = JSON.parse(jsonStr);
+      fs.mkdirSync(sessionDir, { recursive: true });
+      let count = 0;
+      for (const [filename, content] of Object.entries(filesMap)) {
+        if (typeof content !== 'string') continue;
+        fs.writeFileSync(path.join(sessionDir, path.basename(filename)), content, 'utf8');
+        count++;
+      }
+      if (count > 0) {
+        console.log(`[FIREBASE] Restored ${count} WhatsApp Web session file(s) from Firestore bundle.`);
+      }
+      return fs.existsSync(path.join(sessionDir, 'creds.json'));
+    }
+
+    // Legacy fallback: individual per-file docs
     const snap = await fsDb.collection('wa_auth_session').get();
     if (snap.empty) return false;
 
@@ -345,7 +389,6 @@ export async function restoreWaSessionFromFirestore(sessionDir) {
     for (const docSnap of snap.docs) {
       const { filename, content } = docSnap.data() || {};
       if (!filename || typeof content !== 'string') continue;
-      // Prevent path traversal
       const safeName = path.basename(filename);
       fs.writeFileSync(path.join(sessionDir, safeName), content, 'utf8');
       count++;

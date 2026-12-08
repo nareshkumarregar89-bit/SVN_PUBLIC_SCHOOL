@@ -276,7 +276,7 @@ export default function NoticesAdminModule({ role = 'guest', permissions = {}, n
                   className="svn-input"
                 >
                   <option value="All Parents">All Parents (Nursery–Class 10)</option>
-                  {['Nursery', 'KG', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10'].map((cls) => (
+                  {['Nursery', 'LKG', 'UKG', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10'].map((cls) => (
                     <option key={cls} value={cls}>
                       {cls} Parents Only
                     </option>

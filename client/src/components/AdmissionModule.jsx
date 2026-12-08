@@ -6,7 +6,8 @@ import { WhatsAppPhonePreview } from './WhatsAppPhonePreview';
 
 const CLASSES = [
   'Nursery',
-  'KG',
+  'LKG',
+  'UKG',
   'Class 1',
   'Class 2',
   'Class 3',

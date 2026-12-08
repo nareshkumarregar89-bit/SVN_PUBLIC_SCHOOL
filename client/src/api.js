@@ -83,6 +83,8 @@ export const api = {
     const qs = new URLSearchParams();
     if (params.className) qs.set('className', params.className);
     if (params.search) qs.set('search', params.search);
+    if (params.gender && params.gender !== 'All') qs.set('gender', params.gender);
+    if (params.category && params.category !== 'All') qs.set('category', params.category);
     const q = qs.toString();
     return request(`/students${q ? `?${q}` : ''}`);
   },

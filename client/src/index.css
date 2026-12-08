@@ -1,17 +1,20 @@
 @import "tailwindcss";
 
 :root {
-  --brand-blue: #1d4ed8;
-  --brand-blue-dark: #1e3a8a;
+  --brand-blue: #241178;
+  --brand-blue-dark: #180a57;
+  --brand-crimson: #d9251d;
+  --brand-sky: #0284c7;
+  --brand-gold: #f59e0b;
   --brand-ink: #0f172a;
   --whatsapp-green: #16a34a;
-  --paper-line: rgba(148, 163, 184, 0.16);
+  --paper-line: rgba(36, 17, 120, 0.08);
 }
 
 html {
   font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: var(--brand-ink);
-  background-color: #f8faff;
+  background-color: #f8f7fc;
   scroll-behavior: smooth;
   -webkit-tap-highlight-color: transparent;
 }
@@ -24,9 +27,9 @@ h1, h2, h3, .font-display {
   font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
 }
 
-/* Signature lined-notebook subtle backdrop inspired by the reference video */
+/* Signature lined-notebook subtle backdrop tinted to match SVN Shield Indigo */
 .notebook-bg {
-  background-color: #f8faff;
+  background-color: #f8f7fc;
   background-image: repeating-linear-gradient(
     to bottom,
     transparent 0px,
@@ -38,7 +41,7 @@ h1, h2, h3, .font-display {
 
 /* Accessible focus ring across all interactive elements */
 :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 3px solid #1d4ed8;
+  outline: 3px solid #241178;
   outline-offset: 2px;
 }
 
@@ -57,8 +60,8 @@ h1, h2, h3, .font-display {
 }
 
 .svn-input:focus {
-  border-color: #1d4ed8;
-  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
+  border-color: #241178;
+  box-shadow: 0 0 0 3px rgba(36, 17, 120, 0.14);
   outline: none;
 }
 

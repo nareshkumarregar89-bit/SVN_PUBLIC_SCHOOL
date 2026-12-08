@@ -17,7 +17,8 @@ import { WhatsAppPhonePreview } from './WhatsAppPhonePreview';
 const CLASS_OPTIONS = [
   'All',
   'Nursery',
-  'KG',
+  'LKG',
+  'UKG',
   'Class 1',
   'Class 2',
   'Class 3',

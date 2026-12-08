@@ -104,11 +104,27 @@ export async function initDatabase() {
 
     CREATE TABLE IF NOT EXISTS students (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sr_no TEXT DEFAULT '',
       roll_no TEXT UNIQUE NOT NULL,
       admission_no TEXT UNIQUE NOT NULL,
       student_name TEXT NOT NULL,
+      gender TEXT DEFAULT '',
+      dob TEXT DEFAULT '',
       class_name TEXT NOT NULL,
       section TEXT NOT NULL,
+      category TEXT DEFAULT '',
+      caste TEXT DEFAULT '',
+      contact_no TEXT DEFAULT '',
+      father_name TEXT DEFAULT '',
+      father_mobile TEXT DEFAULT '',
+      father_occupation TEXT DEFAULT '',
+      mother_name TEXT DEFAULT '',
+      mother_mobile TEXT DEFAULT '',
+      mother_occupation TEXT DEFAULT '',
+      email TEXT DEFAULT '',
+      address TEXT DEFAULT '',
+      city TEXT DEFAULT '',
+      admission_date TEXT DEFAULT '',
       parent_name TEXT NOT NULL,
       parent_whatsapp TEXT NOT NULL,
       monthly_fee INTEGER NOT NULL DEFAULT 2500,
@@ -337,19 +353,35 @@ export async function initDatabase() {
     await db.exec("ALTER TABLE attendance ADD COLUMN reason TEXT DEFAULT ''");
   }
 
-  // Ensure parent auth & transport columns exist on students table
+  // Ensure parent auth, transport & MIS profile columns exist on students table
   const stCols = await db.prepare('PRAGMA table_info(students)').all();
-  if (!stCols.some((c) => c.name === 'parent_pin')) {
-    await db.exec("ALTER TABLE students ADD COLUMN parent_pin TEXT DEFAULT ''");
-  }
-  if (!stCols.some((c) => c.name === 'parent_username')) {
-    await db.exec("ALTER TABLE students ADD COLUMN parent_username TEXT DEFAULT ''");
-  }
-  if (!stCols.some((c) => c.name === 'parent_password_hash')) {
-    await db.exec("ALTER TABLE students ADD COLUMN parent_password_hash TEXT DEFAULT ''");
-  }
-  if (!stCols.some((c) => c.name === 'transport_route_id')) {
-    await db.exec('ALTER TABLE students ADD COLUMN transport_route_id INTEGER DEFAULT NULL');
+  const existingStCols = new Set(stCols.map((c) => c.name));
+  const studentMigrations = [
+    ['sr_no', "TEXT DEFAULT ''"],
+    ['gender', "TEXT DEFAULT ''"],
+    ['dob', "TEXT DEFAULT ''"],
+    ['category', "TEXT DEFAULT ''"],
+    ['caste', "TEXT DEFAULT ''"],
+    ['contact_no', "TEXT DEFAULT ''"],
+    ['father_name', "TEXT DEFAULT ''"],
+    ['father_mobile', "TEXT DEFAULT ''"],
+    ['father_occupation', "TEXT DEFAULT ''"],
+    ['mother_name', "TEXT DEFAULT ''"],
+    ['mother_mobile', "TEXT DEFAULT ''"],
+    ['mother_occupation', "TEXT DEFAULT ''"],
+    ['email', "TEXT DEFAULT ''"],
+    ['address', "TEXT DEFAULT ''"],
+    ['city', "TEXT DEFAULT ''"],
+    ['admission_date', "TEXT DEFAULT ''"],
+    ['parent_pin', "TEXT DEFAULT ''"],
+    ['parent_username', "TEXT DEFAULT ''"],
+    ['parent_password_hash', "TEXT DEFAULT ''"],
+    ['transport_route_id', 'INTEGER DEFAULT NULL'],
+  ];
+  for (const [col, def] of studentMigrations) {
+    if (!existingStCols.has(col)) {
+      await db.exec(`ALTER TABLE students ADD COLUMN ${col} ${def}`);
+    }
   }
 
   // Ensure parent session scoping columns exist on sessions table

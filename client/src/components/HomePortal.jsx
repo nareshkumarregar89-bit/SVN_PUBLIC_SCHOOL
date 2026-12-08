@@ -107,6 +107,7 @@ export default function HomePortal({
   const galleryItems = publicPortalData.galleryItems || [];
   const teachersShowcase = publicPortalData.teachersShowcase || [];
   const transportRoutes = publicPortalData.transportRoutes || [];
+  const campusStats = publicPortalData.campusStats || { totalStudents: 0, totalClasses: 0, boys: 0, girls: 0, classStrengths: [] };
 
   const staffCards = [];
   if (isAdmin || permissions.viewAdmissions) {
@@ -174,7 +175,8 @@ export default function HomePortal({
   if (isStaff) {
     return (
       <div className="space-y-8">
-        <section className="rounded-3xl bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-700 px-6 py-8 text-white shadow-lg sm:px-8">
+        <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#180a57] via-[#241178] to-[#0284c7] px-6 py-8 text-white shadow-lg sm:px-8">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#d9251d] via-[#f59e0b] to-[#0ea5e9]" aria-hidden="true" />
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-blue-50">
@@ -192,7 +194,7 @@ export default function HomePortal({
               <button
                 type="button"
                 onClick={() => onNavigate(isAdmin ? 'crm' : 'attendance')}
-                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-5 text-xs font-bold text-blue-700 shadow-sm hover:bg-blue-50"
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-5 text-xs font-bold text-[#241178] shadow-sm hover:bg-slate-50"
               >
                 {isAdmin ? <Shield className="h-4 w-4" aria-hidden="true" /> : <GraduationCap className="h-4 w-4" aria-hidden="true" />}
                 <span>{isAdmin ? 'Open CRM Controls' : 'Mark Today Attendance'}</span>
@@ -310,7 +312,8 @@ export default function HomePortal({
   return (
     <div className="space-y-14">
       {/* 1. Hero Banner + 4 Trust Stats */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-blue-800 via-blue-700 to-indigo-800 px-6 py-10 text-white shadow-xl sm:px-10 sm:py-14">
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#180a57] via-[#241178] to-[#0284c7] px-6 py-10 text-white shadow-xl sm:px-10 sm:py-14">
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#d9251d] via-[#f59e0b] to-[#0ea5e9]" aria-hidden="true" />
         <div className="pointer-events-none absolute -right-10 -bottom-10 hidden opacity-15 md:block" aria-hidden="true">
           <img src="/logo.jpeg" alt="" className="h-72 w-72 rounded-full object-contain" />
         </div>
@@ -331,13 +334,13 @@ export default function HomePortal({
             <img
               src="/logo.jpeg"
               alt="SVN Public School Crest"
-              className="h-16 w-16 shrink-0 rounded-full border-2 border-white/80 bg-white object-contain p-1 shadow-lg sm:h-20 sm:w-20"
+              className="h-16 w-16 shrink-0 rounded-full border-2 border-[#f59e0b]/85 bg-white object-contain p-1 shadow-lg sm:h-20 sm:w-20"
             />
             <div>
               <h1 className="font-display text-3xl font-extrabold tracking-tight sm:text-5xl">
                 {publicConfig.heroTitle || publicConfig.schoolName || 'SVN Public School'}
               </h1>
-              <p className="mt-1 text-xs font-bold uppercase tracking-widest text-blue-200 sm:text-sm">
+              <p className="mt-1 text-xs font-bold uppercase tracking-widest text-sky-200 sm:text-sm">
                 {publicConfig.heroSubtitle || 'Suras • Smart Automated Campus'}
               </p>
             </div>
@@ -348,17 +351,6 @@ export default function HomePortal({
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-3">
-            {publicConfig.admissionsOpen && (
-              <button
-                type="button"
-                onClick={() => onNavigate('admission')}
-                className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-white px-6 py-3 text-sm font-bold text-blue-800 shadow-md transition hover:bg-blue-50"
-              >
-                <span>{t(lang, 'applyNow')}</span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
-
             {isParent ? (
               <button
                 type="button"
@@ -372,7 +364,7 @@ export default function HomePortal({
               <button
                 type="button"
                 onClick={() => onOpenLogin?.('parent')}
-                className="inline-flex min-h-12 items-center gap-2 rounded-xl border border-white/35 bg-white/10 px-6 py-3 text-sm font-bold text-white backdrop-blur-xs transition hover:bg-white/20"
+                className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-gradient-to-r from-[#d9251d] to-[#b91c1c] px-6 py-3 text-sm font-bold text-white shadow-md transition hover:from-[#b91c1c] hover:to-[#991b1b]"
               >
                 <KeyRound className="h-4 w-4" aria-hidden="true" />
                 <span>{t(lang, 'login')} (Parent / Staff)</span>
@@ -380,11 +372,13 @@ export default function HomePortal({
             )}
 
             <a
-              href="#fee-chart-section"
-              className="inline-flex min-h-12 items-center gap-2 rounded-xl border border-white/25 px-5 py-3 text-sm font-semibold text-blue-50 hover:bg-white/10"
+              href={waHelpHref}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-12 items-center gap-2 rounded-xl border border-white/35 bg-white/10 px-6 py-3 text-sm font-bold text-white backdrop-blur-xs transition hover:bg-white/20"
             >
-              <IndianRupee className="h-4 w-4" aria-hidden="true" />
-              <span>Fee Structure</span>
+              <MessageCircle className="h-4 w-4" aria-hidden="true" />
+              <span>Contact on WhatsApp</span>
             </a>
           </div>
 
@@ -394,16 +388,16 @@ export default function HomePortal({
               <p className="text-xs text-blue-100">Trusted Legacy</p>
             </div>
             <div className="rounded-2xl bg-white/10 px-4 py-3 backdrop-blur-xs">
-              <p className="font-display text-xl font-extrabold">100%</p>
-              <p className="text-xs text-blue-100">Annual Pass Record</p>
+              <p className="font-display text-xl font-extrabold">Nursery – 5th</p>
+              <p className="text-xs text-blue-100">Strong Foundation</p>
             </div>
             <div className="rounded-2xl bg-white/10 px-4 py-3 backdrop-blur-xs">
-              <p className="font-display text-xl font-extrabold">Smart CRM</p>
-              <p className="text-xs text-blue-100">Homework & UPI Portal</p>
+              <p className="font-display text-xl font-extrabold">Parent Portal</p>
+              <p className="text-xs text-blue-100">Login for Student Details</p>
             </div>
             <div className="rounded-2xl bg-white/10 px-4 py-3 backdrop-blur-xs">
-              <p className="font-display text-xl font-extrabold">{transportRoutes.length || 2} Routes</p>
-              <p className="text-xs text-blue-100">Safe Bus Transport</p>
+              <p className="font-display text-xl font-extrabold">Safe Campus</p>
+              <p className="text-xs text-blue-100">Suras, Bhilwara</p>
             </div>
           </div>
         </div>
@@ -482,8 +476,8 @@ export default function HomePortal({
         </section>
       )}
 
-      {/* 4. Class-Wise Fee Structure */}
-      {feeStructures.length > 0 && (
+      {/* 4. Class-Wise Fee Structure (Logged-in users only) */}
+      {role !== 'guest' && feeStructures.length > 0 && (
         <section id="fee-chart-section" className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
@@ -572,9 +566,9 @@ export default function HomePortal({
         </section>
       )}
 
-      {/* 6. Transport Routes + Public Notices */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {transportRoutes.length > 0 && (
+      {/* 6. Transport Routes (Logged-in only) + Public Notices */}
+      <div className={`grid gap-6 ${role !== 'guest' && transportRoutes.length > 0 ? 'lg:grid-cols-2' : ''}`}>
+        {role !== 'guest' && transportRoutes.length > 0 && (
           <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
             <div className="flex items-center gap-2">
               <Bus className="h-5 w-5 text-amber-600" aria-hidden="true" />
@@ -594,7 +588,7 @@ export default function HomePortal({
           </section>
         )}
 
-        {(isParent || permissions.showNotices) && (
+        {role !== 'guest' && (isParent || permissions.showNotices) && (
           <section aria-labelledby="notices-board-heading" className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
             <div className="flex items-center gap-2">
               <Bell className="h-5 w-5 text-blue-700" aria-hidden="true" />
@@ -618,30 +612,7 @@ export default function HomePortal({
         )}
       </div>
 
-      {/* 7. Parent Testimonials */}
-      <section className="space-y-4">
-        <h2 className="font-display text-xl font-extrabold text-slate-900 sm:text-2xl">
-          What Parents Say About {publicConfig.schoolName}
-        </h2>
-        <div className="grid gap-4 md:grid-cols-3">
-          {TESTIMONIALS.map((item) => (
-            <blockquote key={item.name} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-              <div className="flex gap-1 text-amber-500">
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <Star key={n} className="h-4 w-4 fill-current" aria-hidden="true" />
-                ))}
-              </div>
-              <p className="text-sm leading-relaxed text-slate-700">“{item.quote}”</p>
-              <footer className="text-xs">
-                <strong className="block text-slate-900">{item.name}</strong>
-                <span className="text-slate-500">{item.detail}</span>
-              </footer>
-            </blockquote>
-          ))}
-        </div>
-      </section>
-
-      {/* 8. FAQ & Contact / Location */}
+      {/* 7. FAQ & Contact / Location */}
       <section className="grid gap-6 lg:grid-cols-12">
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-7 space-y-3">
           <div className="flex items-center gap-2">
@@ -663,7 +634,7 @@ export default function HomePortal({
 
         <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-6 shadow-xs lg:col-span-5 flex flex-col justify-between space-y-4">
           <div className="space-y-3">
-            <h2 className="font-display text-lg font-bold text-slate-900">Visit Campus / Admission Desk</h2>
+            <h2 className="font-display text-lg font-bold text-slate-900">Visit Campus & Contact</h2>
             <p className="flex items-start gap-2 text-xs text-slate-700">
               <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
               <span>{publicConfig.campusAddress || 'Suras • svnpublic.school'}</span>
@@ -710,7 +681,7 @@ export default function HomePortal({
           className="fixed right-5 bottom-5 z-20 inline-flex items-center gap-2 rounded-full bg-[#25D366] px-4 py-3 text-xs font-extrabold text-white shadow-lg transition hover:scale-105 hover:bg-[#1fb857]"
         >
           <MessageCircle className="h-5 w-5" aria-hidden="true" />
-          <span className="hidden sm:inline">Admission Help</span>
+          <span className="hidden sm:inline">Contact School</span>
         </a>
       )}
     </div>

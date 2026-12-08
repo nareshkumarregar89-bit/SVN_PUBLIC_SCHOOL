@@ -127,11 +127,9 @@ function getTopNavItems(role, permissions, publicConfig, lang) {
     return items;
   }
 
-  // Guest / Public website
+  // Guest / Public website — only essential public info without login
   const items = [{ id: 'home', label: t(lang, 'home') }];
-  if (publicConfig?.admissionsOpen) items.push({ id: 'admission', label: t(lang, 'admission') });
   if (publicConfig?.showHolidaysPublic) items.push({ id: 'holidays', label: t(lang, 'holidays') });
-  if (publicConfig?.showNoticesPublic) items.push({ id: 'notices', label: t(lang, 'notices') });
   return items;
 }
 
@@ -394,6 +392,7 @@ export default function App() {
     <div className="notebook-bg min-h-dvh flex flex-col">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
+        <div className="h-1 w-full bg-gradient-to-r from-[#241178] via-[#d9251d] to-[#0284c7]" aria-hidden="true" />
         <div className="flex w-full items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-10">
           <div className="flex items-center gap-2.5">
             {isStaff && (
@@ -419,13 +418,13 @@ export default function App() {
               <img
                 src="/logo.jpeg"
                 alt="SVN Public School Suras Logo"
-                className="h-11 w-11 shrink-0 rounded-full border border-slate-200 bg-white object-contain p-0.5 shadow-xs"
+                className="h-11 w-11 shrink-0 rounded-full border-2 border-[#241178]/25 bg-white object-contain p-0.5 shadow-xs"
               />
               <div>
-                <span className="block font-display text-base font-extrabold leading-tight text-slate-900">
+                <span className="block font-display text-base font-extrabold leading-tight text-[#241178]">
                   {publicConfig.schoolName || 'SVN Public School'}
                 </span>
-                <span className="block text-[11px] font-medium text-slate-500">
+                <span className="block text-[11px] font-semibold text-[#0284c7]">
                   {publicConfig.campusAddress || 'Suras • svnpublic.school'}
                 </span>
               </div>
@@ -445,8 +444,8 @@ export default function App() {
                     onClick={() => handleNavigate(item.id)}
                     className={`min-h-10 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition ${
                       active
-                        ? 'bg-blue-50 text-blue-700 underline decoration-blue-700 decoration-2 underline-offset-4'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'bg-[#241178]/10 text-[#241178] underline decoration-[#d9251d] decoration-2 underline-offset-4'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-[#241178]'
                     }`}
                   >
                     {item.label}
@@ -454,22 +453,13 @@ export default function App() {
                 );
               })}
               {role === 'guest' && (
-                <>
-                  <a
-                    href="#fee-chart-section"
-                    onClick={() => setActiveTab('home')}
-                    className="min-h-10 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center"
-                  >
-                    Fee Chart
-                  </a>
-                  <a
-                    href="#gallery-section"
-                    onClick={() => setActiveTab('home')}
-                    className="min-h-10 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center"
-                  >
-                    Gallery
-                  </a>
-                </>
+                <a
+                  href="#gallery-section"
+                  onClick={() => setActiveTab('home')}
+                  className="min-h-10 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center"
+                >
+                  Gallery
+                </a>
               )}
             </nav>
           )}
@@ -599,10 +589,10 @@ export default function App() {
       )}
 
       {!pwaBannerDismissed && (pwaInstallAvailable || pushPerm === 'default' || isIosSafari()) && (
-        <div className="border-b border-blue-200/80 bg-gradient-to-r from-blue-50 via-indigo-50/80 to-emerald-50/60 px-4 py-2.5 text-xs text-slate-900 backdrop-blur-sm sm:px-6 lg:px-10">
+        <div className="border-b border-[#241178]/15 bg-gradient-to-r from-[#f3f1fb] via-[#f0f9ff] to-[#fef2f2] px-4 py-2.5 text-xs text-slate-900 backdrop-blur-sm sm:px-6 lg:px-10">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-sm text-white shadow-xs">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#241178] to-[#0284c7] text-sm text-white shadow-xs">
                 📱
               </span>
               <span className="font-semibold leading-snug text-slate-800">
@@ -619,7 +609,7 @@ export default function App() {
                     const ok = await promptInstallApp();
                     if (ok) setPwaInstallAvailable(false);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 font-bold text-white shadow-xs transition active:scale-95 hover:bg-blue-800"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#241178] px-3.5 py-1.5 font-bold text-white shadow-xs transition active:scale-95 hover:bg-[#180a57]"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Install App</span>
@@ -722,8 +712,10 @@ export default function App() {
                           key={item.id}
                           type="button"
                           onClick={() => handleNavigate(item.id)}
-                          className={`flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-bold ${
-                            active ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'
+                          className={`flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-bold transition ${
+                            active
+                              ? 'bg-gradient-to-r from-[#241178] to-[#371fa6] text-white shadow-sm'
+                              : 'text-slate-700 hover:bg-[#241178]/5 hover:text-[#241178]'
                           }`}
                         >
                           <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -772,7 +764,7 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 className={`flex flex-col items-center gap-0.5 rounded-xl px-3.5 py-1.5 text-[10px] font-bold transition active:scale-95 ${
-                  active ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:text-slate-800'
+                  active ? 'bg-[#241178]/10 text-[#241178]' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <Icon className="h-4 w-4" aria-hidden="true" />
@@ -803,7 +795,7 @@ export default function App() {
                 type="button"
                 onClick={() => handleNavigate(btn.id)}
                 className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[10px] font-bold transition active:scale-95 ${
-                  active ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:text-slate-800'
+                  active ? 'bg-[#241178]/10 text-[#241178]' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <Icon className="h-4 w-4" aria-hidden="true" />

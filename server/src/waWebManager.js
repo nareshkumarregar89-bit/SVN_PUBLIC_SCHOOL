@@ -49,10 +49,11 @@ let reconnectAttempts = 0;
 let backupTimer = null;
 
 function scheduleWaSessionBackup() {
-  if (backupTimer) clearTimeout(backupTimer);
+  if (backupTimer) return;
   backupTimer = setTimeout(() => {
+    backupTimer = null;
     void saveWaSessionToFirestore(sessionDir);
-  }, 2000);
+  }, 90_000);
 }
 
 function formatJidPhone(jid) {

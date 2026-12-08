@@ -3,7 +3,7 @@ import { BookOpen, Calendar, CheckCircle2, Clock, Plus, Trash2 } from 'lucide-re
 import { api } from '../api';
 
 const ALL_CLASSES = [
-  'Nursery', 'KG', 'Class 1', 'Class 2', 'Class 3', 'Class 4',
+  'Nursery', 'LKG', 'UKG', 'Class 1', 'Class 2', 'Class 3', 'Class 4',
   'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10',
 ];
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

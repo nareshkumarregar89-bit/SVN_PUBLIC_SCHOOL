@@ -615,23 +615,58 @@ app.post('/api/auth/change-password', requireRole('admin', 'teacher'), async (re
 });
 
 // Public non-sensitive portal data
-app.get('/api/public/portal', async (_req, res) => {
+app.get('/api/public/portal', async (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const publicConfig = await buildPublicConfig();
-  const notices = publicConfig.showNoticesPublic
-    ? await db.prepare("SELECT * FROM notices WHERE audience = 'All Parents' ORDER BY id DESC LIMIT 10").all()
-    : [];
+  const isAuthenticated = Boolean(req.auth?.authenticated && req.auth.role !== 'guest');
+
+  const notices =
+    isAuthenticated && publicConfig.showNoticesPublic
+      ? await db.prepare("SELECT * FROM notices WHERE audience = 'All Parents' ORDER BY id DESC LIMIT 10").all()
+      : [];
   const holidays = publicConfig.showHolidaysPublic
     ? await db.prepare('SELECT * FROM holidays ORDER BY date ASC').all()
     : [];
-  const feeStructures = await db.prepare('SELECT * FROM fee_structures ORDER BY id ASC').all();
+  const feeStructures = isAuthenticated
+    ? await db.prepare('SELECT * FROM fee_structures ORDER BY id ASC').all()
+    : [];
   const galleryItems = await db.prepare('SELECT * FROM gallery_items ORDER BY id DESC LIMIT 12').all();
   const teachersShowcase = await db
     .prepare("SELECT id, full_name, subject, assigned_classes FROM users WHERE role = 'teacher' AND is_active = 1 ORDER BY id ASC")
     .all();
-  const transportRoutes = await db
-    .prepare('SELECT id, route_name, stops_text, monthly_fee FROM transport_routes ORDER BY id ASC')
-    .all();
+  const transportRoutes = isAuthenticated
+    ? await db.prepare('SELECT id, route_name, stops_text, monthly_fee FROM transport_routes ORDER BY id ASC').all()
+    : [];
+
+  let campusStats = null;
+  if (isAuthenticated) {
+    const classStrengthRows = await db
+      .prepare(
+        `SELECT class_name,
+                COUNT(*) AS count,
+                SUM(CASE WHEN LOWER(gender) = 'boy' THEN 1 ELSE 0 END) AS boys,
+                SUM(CASE WHEN LOWER(gender) = 'girl' THEN 1 ELSE 0 END) AS girls
+         FROM students
+         GROUP BY class_name`
+      )
+      .all();
+    const classOrder = ['Nursery', 'LKG', 'KG', 'UKG', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10'];
+    const classStrengths = [...classStrengthRows].sort((a, b) => {
+      const ia = classOrder.indexOf(a.class_name);
+      const ib = classOrder.indexOf(b.class_name);
+      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    });
+    const totalStudentsCount = classStrengths.reduce((acc, r) => acc + Number(r.count || 0), 0);
+    const totalBoysCount = classStrengths.reduce((acc, r) => acc + Number(r.boys || 0), 0);
+    const totalGirlsCount = classStrengths.reduce((acc, r) => acc + Number(r.girls || 0), 0);
+    campusStats = {
+      totalStudents: totalStudentsCount,
+      totalClasses: classStrengths.length,
+      boys: totalBoysCount,
+      girls: totalGirlsCount,
+      classStrengths,
+    };
+  }
 
   res.json({
     publicConfig,
@@ -642,6 +677,7 @@ app.get('/api/public/portal', async (_req, res) => {
     teachersShowcase,
     transportRoutes,
     todayHoliday: await checkHoliday(today),
+    campusStats,
   });
 });
 
@@ -1275,7 +1311,7 @@ app.post('/api/admissions', admissionLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Student name, class, parent name, and WhatsApp number are required.' });
   }
 
-  const digits = String(parentWhatsapp).replace(/\D/g, '');
+  const digits = String(resolvedPhoneRaw).replace(/\D/g, '');
   if (digits.length < 10) {
     return res.status(400).json({ error: 'Please enter a valid 10-digit WhatsApp mobile number.' });
   }
@@ -1442,7 +1478,7 @@ app.get('/api/students', requireAuth, async (req, res) => {
     return res.status(403).json({ error: 'Students directory is hidden for Teachers by Admin.' });
   }
 
-  const { className, search } = req.query;
+  const { className, search, gender, category } = req.query;
   let query = `
     SELECT s.*,
       (SELECT COUNT(*) FROM fee_invoices f WHERE f.student_id = s.id AND f.status = 'pending') AS pending_invoices,
@@ -1455,13 +1491,32 @@ app.get('/api/students', requireAuth, async (req, res) => {
     query += ' AND s.class_name = ?';
     params.push(className);
   }
+  if (gender && gender !== 'All') {
+    query += ' AND LOWER(s.gender) = LOWER(?)';
+    params.push(gender);
+  }
+  if (category && category !== 'All') {
+    query += ' AND UPPER(s.category) = UPPER(?)';
+    params.push(category);
+  }
   if (search?.trim()) {
     const term = `%${search.trim()}%`;
-    query += ' AND (s.student_name LIKE ? OR s.roll_no LIKE ? OR s.parent_name LIKE ? OR s.parent_whatsapp LIKE ?)';
-    params.push(term, term, term, term);
+    query += ` AND (
+      s.student_name LIKE ? OR s.roll_no LIKE ? OR s.sr_no LIKE ? OR s.admission_no LIKE ?
+      OR s.parent_name LIKE ? OR s.father_name LIKE ? OR s.mother_name LIKE ?
+      OR s.parent_whatsapp LIKE ? OR s.father_mobile LIKE ? OR s.caste LIKE ? OR s.address LIKE ?
+    )`;
+    params.push(term, term, term, term, term, term, term, term, term, term, term);
   }
   query += ' ORDER BY s.class_name ASC, CAST(s.roll_no AS INTEGER) ASC';
   let rows = await db.prepare(query).all(...params);
+  const classOrder = ['Nursery', 'LKG', 'KG', 'UKG', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10'];
+  rows.sort((a, b) => {
+    const ia = classOrder.indexOf(a.class_name);
+    const ib = classOrder.indexOf(b.class_name);
+    if (ia !== ib) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    return Number(a.roll_no || 0) - Number(b.roll_no || 0);
+  });
 
   if (req.auth.role === 'teacher') {
     rows = rows.filter((r) => teacherCanAccessClass(req.auth, r.class_name));
@@ -1480,10 +1535,26 @@ app.post('/api/students', requireAuth, async (req, res) => {
   }
 
   const {
+    srNo = '',
     studentName,
     rollNo,
+    gender = '',
+    dob = '',
     className,
-    section = 'A',
+    section = 'NA',
+    category = '',
+    caste = '',
+    contactNo = '',
+    fatherName = '',
+    fatherMobile = '',
+    fatherOccupation = '',
+    motherName = '',
+    motherMobile = '',
+    motherOccupation = '',
+    email = '',
+    address = '',
+    city = '',
+    admissionDate = '',
     parentName,
     parentWhatsapp,
     monthlyFee = 2500,
@@ -1496,15 +1567,18 @@ app.post('/api/students', requireAuth, async (req, res) => {
     dueDate = '2026-12-10',
   } = req.body || {};
 
-  if (!studentName?.trim() || !className?.trim() || !parentName?.trim() || !parentWhatsapp?.trim()) {
-    return res.status(400).json({ error: 'Student name, class, parent name, and WhatsApp number are required.' });
+  const resolvedParentName = (parentName || fatherName || motherName || '').trim();
+  const resolvedPhoneRaw = (parentWhatsapp || contactNo || fatherMobile || motherMobile || '').trim();
+
+  if (!studentName?.trim() || !className?.trim() || !resolvedParentName || !resolvedPhoneRaw) {
+    return res.status(400).json({ error: 'Student name, class, parent/father name, and WhatsApp/contact number are required.' });
   }
 
   if (req.auth.role === 'teacher' && !teacherCanAccessClass(req.auth, className.trim())) {
     return res.status(403).json({ error: `You can only add students to your assigned classes.` });
   }
 
-  const digits = String(parentWhatsapp).replace(/\D/g, '');
+  const digits = String(resolvedPhoneRaw).replace(/\D/g, '');
   if (digits.length < 10) {
     return res.status(400).json({ error: 'Please enter a valid 10-digit WhatsApp number.' });
   }
@@ -1539,23 +1613,45 @@ app.post('/api/students', requireAuth, async (req, res) => {
   }
 
   const countRow = await db.prepare('SELECT COUNT(*) AS cnt FROM students').get();
-  const admissionNo = `SVN-${String(140 + countRow.cnt + 1).padStart(4, '0')}`;
-  const normalizedPhone = normalizePhone(parentWhatsapp);
+  const cleanSrNo = String(srNo || '').trim();
+  const admissionNo = cleanSrNo || `SVN-${String(140 + countRow.cnt + 1).padStart(4, '0')}`;
+  const normalizedPhone = normalizePhone(resolvedPhoneRaw);
   const feeAmount = Math.max(0, Number(monthlyFee) || 2500);
   const passwordHash = cleanParentPassword ? hashPassword(cleanParentPassword) : '';
 
   const info = await db
     .prepare(
-      `INSERT INTO students (roll_no, admission_no, student_name, class_name, section, parent_name, parent_whatsapp, monthly_fee, parent_pin, parent_username, parent_password_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO students (
+         sr_no, roll_no, admission_no, student_name, gender, dob, class_name, section,
+         category, caste, contact_no, father_name, father_mobile, father_occupation,
+         mother_name, mother_mobile, mother_occupation, email, address, city, admission_date,
+         parent_name, parent_whatsapp, monthly_fee, parent_pin, parent_username, parent_password_hash
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
+      cleanSrNo,
       finalRoll,
       admissionNo,
       studentName.trim(),
+      String(gender || '').trim(),
+      String(dob || '').trim(),
       className.trim(),
-      section.trim() || 'A',
-      parentName.trim(),
+      section.trim() || 'NA',
+      String(category || '').trim(),
+      String(caste || '').trim(),
+      contactNo ? normalizePhone(contactNo) : normalizedPhone,
+      (fatherName || resolvedParentName).trim(),
+      fatherMobile ? normalizePhone(fatherMobile) : '',
+      String(fatherOccupation || '').trim(),
+      String(motherName || '').trim(),
+      motherMobile ? normalizePhone(motherMobile) : '',
+      String(motherOccupation || '').trim(),
+      String(email || '').trim(),
+      String(address || '').trim(),
+      String(city || '').trim(),
+      String(admissionDate || '').trim(),
+      resolvedParentName,
       normalizedPhone,
       feeAmount,
       isAdminUser && !passwordHash ? String(parentPin || '').trim() : '',
@@ -1611,10 +1707,26 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
   }
 
   const {
+    srNo,
     rollNo,
     studentName,
+    gender,
+    dob,
     className,
     section,
+    category,
+    caste,
+    contactNo,
+    fatherName,
+    fatherMobile,
+    fatherOccupation,
+    motherName,
+    motherMobile,
+    motherOccupation,
+    email,
+    address,
+    city,
+    admissionDate,
     parentName,
     parentWhatsapp,
     monthlyFee,
@@ -1671,14 +1783,33 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
 
   await db.prepare(
     `UPDATE students
-     SET roll_no = ?, student_name = ?, class_name = ?, section = ?, parent_name = ?, parent_whatsapp = ?, monthly_fee = ?, parent_pin = ?, parent_username = ?, parent_password_hash = ?
+     SET sr_no = ?, roll_no = ?, student_name = ?, gender = ?, dob = ?, class_name = ?, section = ?,
+         category = ?, caste = ?, contact_no = ?, father_name = ?, father_mobile = ?, father_occupation = ?,
+         mother_name = ?, mother_mobile = ?, mother_occupation = ?, email = ?, address = ?, city = ?, admission_date = ?,
+         parent_name = ?, parent_whatsapp = ?, monthly_fee = ?, parent_pin = ?, parent_username = ?, parent_password_hash = ?
      WHERE id = ?`
   ).run(
+    srNo !== undefined ? String(srNo).trim() : (existing.sr_no || ''),
     nextRoll,
     studentName?.trim() || existing.student_name,
+    gender !== undefined ? String(gender).trim() : (existing.gender || ''),
+    dob !== undefined ? String(dob).trim() : (existing.dob || ''),
     className?.trim() || existing.class_name,
     section?.trim() || existing.section,
-    parentName?.trim() || existing.parent_name,
+    category !== undefined ? String(category).trim() : (existing.category || ''),
+    caste !== undefined ? String(caste).trim() : (existing.caste || ''),
+    contactNo !== undefined ? (contactNo ? normalizePhone(contactNo) : '') : (existing.contact_no || ''),
+    fatherName !== undefined ? String(fatherName).trim() : (existing.father_name || ''),
+    fatherMobile !== undefined ? (fatherMobile ? normalizePhone(fatherMobile) : '') : (existing.father_mobile || ''),
+    fatherOccupation !== undefined ? String(fatherOccupation).trim() : (existing.father_occupation || ''),
+    motherName !== undefined ? String(motherName).trim() : (existing.mother_name || ''),
+    motherMobile !== undefined ? (motherMobile ? normalizePhone(motherMobile) : '') : (existing.mother_mobile || ''),
+    motherOccupation !== undefined ? String(motherOccupation).trim() : (existing.mother_occupation || ''),
+    email !== undefined ? String(email).trim() : (existing.email || ''),
+    address !== undefined ? String(address).trim() : (existing.address || ''),
+    city !== undefined ? String(city).trim() : (existing.city || ''),
+    admissionDate !== undefined ? String(admissionDate).trim() : (existing.admission_date || ''),
+    parentName?.trim() || fatherName?.trim() || existing.parent_name,
     normalizedPhone,
     isAdminUser && monthlyFee !== undefined ? Math.max(0, Number(monthlyFee)) : existing.monthly_fee,
     nextPin,
@@ -2665,11 +2796,11 @@ app.get('/api/results/:rollNo/report-card.pdf', async (req, res) => {
 // ============================
 // 05. NOTICES & BROADCASTS
 // ============================
-app.get('/api/notices', async (req, res) => {
+app.get('/api/notices', requireAuth, async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.viewNotices) {
     return res.status(403).json({ error: 'Notices are hidden for Teachers by Admin.' });
   }
-  if ((req.auth.role === 'parent' || req.auth.role === 'guest') && !req.auth.permissions?.showNotices) {
+  if (req.auth.role === 'parent' && !req.auth.permissions?.showNotices) {
     return res.json([]);
   }
 
@@ -2678,9 +2809,6 @@ app.get('/api/notices', async (req, res) => {
   if (req.auth.role === 'parent') {
     const childClasses = new Set((req.auth.children || []).map((c) => c.class_name));
     return res.json(rows.filter((n) => n.audience === 'All Parents' || childClasses.has(n.audience)));
-  }
-  if (req.auth.role === 'guest') {
-    return res.json(rows.filter((n) => n.audience === 'All Parents'));
   }
 
   res.json(rows);
@@ -3286,7 +3414,7 @@ app.delete('/api/gallery/:id', requireRole('admin'), async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/fee-structures', async (_req, res) => {
+app.get('/api/fee-structures', requireAuth, async (_req, res) => {
   res.json(await db.prepare('SELECT * FROM fee_structures ORDER BY id ASC').all());
 });
 
