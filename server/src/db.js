@@ -319,6 +319,16 @@ export async function initDatabase() {
       computer_lab_fee INTEGER NOT NULL DEFAULT 300,
       age_criteria TEXT NOT NULL DEFAULT ''
     );
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      endpoint TEXT UNIQUE NOT NULL,
+      subscription_json TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'guest',
+      user_id INTEGER,
+      student_ids_json TEXT DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Ensure reason column exists on older SQLite databases
@@ -383,6 +393,8 @@ export async function initDatabase() {
     ['established_year', "TEXT NOT NULL DEFAULT '2009'"],
     ['school_timings', "TEXT NOT NULL DEFAULT '08:00 AM – 02:00 PM (Mon–Sat)'"],
     ['google_map_url', "TEXT NOT NULL DEFAULT 'https://maps.google.com/?q=Suras+Rajasthan'"],
+    ['vapid_public_key', "TEXT NOT NULL DEFAULT ''"],
+    ['vapid_private_key', "TEXT NOT NULL DEFAULT ''"],
   ];
   for (const [col, def] of missingMigrations) {
     if (!existingSetCols.has(col)) {

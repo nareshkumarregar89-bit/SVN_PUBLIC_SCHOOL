@@ -178,6 +178,7 @@ const SYNC_TABLES = [
   { table: 'transport_routes', collection: 'transport_routes', idField: 'id' },
   { table: 'fee_structures', collection: 'fee_structures', idField: 'id' },
   { table: 'gallery_items', collection: 'gallery_items', idField: 'id' },
+  { table: 'push_subscriptions', collection: 'push_subscriptions', idField: 'id' },
 ];
 
 /**
@@ -240,6 +241,7 @@ const RESTORE_ORDER = [
   'timetable',
   'leave_requests',
   'gallery_items',
+  'push_subscriptions',
 ];
 
 /**

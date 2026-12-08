@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   BookOpen,
   Bus,
   CalendarCheck,
   CalendarDays,
   CalendarOff,
   ClipboardList,
+  Download,
   GraduationCap,
   Home,
   IndianRupee,
@@ -16,6 +18,7 @@ import {
   Megaphone,
   Menu,
   MessageCircle,
+  RefreshCw,
   Settings,
   Shield,
   Users,
@@ -23,6 +26,14 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { t } from './i18n';
+import {
+  applyAppUpdate,
+  enablePushNotifications,
+  initPwa,
+  isIosSafari,
+  promptInstallApp,
+  syncPushSubscriptionRoleIfGranted,
+} from './pwa';
 import HomePortal from './components/HomePortal';
 import AdmissionModule from './components/AdmissionModule';
 import StudentsModule from './components/StudentsModule';
@@ -195,6 +206,7 @@ export default function App() {
       setWaWebConnected(Boolean(health.waWebConnected));
       setWaWebPhone(health.waWebPhone || '');
       setPublicPortalData(pubData || {});
+      void syncPushSubscriptionRoleIfGranted();
     } catch {
       // Keep safe guest defaults if backend is temporarily unreachable
     } finally {
@@ -202,8 +214,21 @@ export default function App() {
     }
   };
 
+  const [pwaUpdateAvailable, setPwaUpdateAvailable] = useState(false);
+  const [pwaInstallAvailable, setPwaInstallAvailable] = useState(false);
+  const [pushPerm, setPushPerm] = useState(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pwaBannerDismissed, setPwaBannerDismissed] = useState(false);
+
   useEffect(() => {
     refreshGlobalData();
+    const cleanup = initPwa({
+      onUpdateAvailable: (avail) => setPwaUpdateAvailable(avail),
+      onInstallAvailable: (avail) => setPwaInstallAvailable(avail),
+    });
+    return cleanup;
   }, []);
 
   useEffect(() => {
@@ -552,6 +577,81 @@ export default function App() {
           </nav>
         )}
       </header>
+
+      {/* PWA Update Now + Install App + Push Notifications Bar */}
+      {pwaUpdateAvailable && (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 sm:px-6 lg:px-10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold">✨ New App Update Available — Latest features &amp; fixes ready!</span>
+            <button
+              type="button"
+              onClick={applyAppUpdate}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 font-bold text-white shadow-xs hover:bg-amber-700"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Update Now</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!pwaBannerDismissed && (pwaInstallAvailable || pushPerm === 'default' || isIosSafari()) && (
+        <div className="border-b border-blue-200 bg-blue-50/90 px-4 py-2 text-xs text-blue-950 sm:px-6 lg:px-10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">
+                📱 {isIosSafari()
+                  ? 'iPhone App: Safari Share (□↑) → "Add to Home Screen" tap karein, phir Notifications ON karein.'
+                  : 'Install SVN School App & enable instant mobile notifications for Notices, Homework, Attendance & Fees.'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {pwaInstallAvailable && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await promptInstallApp();
+                    if (ok) setPwaInstallAvailable(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 font-bold text-white hover:bg-blue-800"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Install App</span>
+                </button>
+              )}
+              {pushPerm === 'default' && (
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={async () => {
+                    setPushBusy(true);
+                    try {
+                      await enablePushNotifications();
+                      setPushPerm('granted');
+                    } catch {
+                      setPushPerm(typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied');
+                    } finally {
+                      setPushBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{pushBusy ? 'Enabling...' : 'Allow Notifications'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss app prompt"
+                onClick={() => setPwaBannerDismissed(true)}
+                className="rounded-lg p-1 text-blue-700 hover:bg-blue-100"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Layout: Left Sidebar for Staff CRM vs Full-Width for Public/Parent */}
       {isStaff ? (

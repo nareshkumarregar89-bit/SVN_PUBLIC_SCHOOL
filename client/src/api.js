@@ -215,4 +215,11 @@ export const api = {
   // Firebase Firestore Hybrid Sync
   getFirebaseStatus: () => request('/firebase/status'),
   syncFirebase: () => request('/firebase/sync', { method: 'POST' }),
+
+  // Mobile PWA Push Notifications
+  getVapidPublicKey: () => request('/push/vapid-public-key'),
+  subscribePush: (subscription) =>
+    request('/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription }) }),
+  unsubscribePush: (endpoint) =>
+    request('/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint }) }),
 };

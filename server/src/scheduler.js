@@ -1,5 +1,7 @@
 import { db, getSchoolSettings, checkHoliday, pruneExpiredAuthRecords } from './db.js';
+import { syncRecordToFirestore } from './firebase.js';
 import { buildUpiLink, sendAutomatedWhatsApp } from './whatsapp.js';
+import { sendPushNotification } from './push.js';
 
 function getLocalTodayAndHHMM() {
   const now = new Date();
@@ -36,6 +38,8 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
     await db.prepare(
       'UPDATE school_settings SET last_fee_scheduler_date = ?, last_fee_scheduler_summary = ? WHERE id = 1'
     ).run(today, summary);
+    const updatedSettings = await getSchoolSettings();
+    if (updatedSettings) await syncRecordToFirestore('school_settings', 1, updatedSettings);
     return {
       skipped: true,
       holidayBlocked: true,
@@ -102,6 +106,8 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
       new Date().toISOString(),
       inv.id
     );
+    const updatedInv = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(inv.id);
+    if (updatedInv) void syncRecordToFirestore('fee_invoices', inv.id, updatedInv);
 
     const waLog = await sendAutomatedWhatsApp({
       recipientName: inv.parent_name,
@@ -121,6 +127,13 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
         upiLink,
       ],
     });
+    void sendPushNotification({
+      title: `Fee Reminder: ${inv.student_name}`,
+      body: `${inv.billing_month} fees ₹${inv.amount.toLocaleString('en-IN')} (${dueLabel}).`,
+      url: '/',
+      studentId: inv.student_id,
+      tag: `fee-${inv.id}`,
+    });
     logs.push(waLog);
   }
 
@@ -128,6 +141,8 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
   await db.prepare(
     'UPDATE school_settings SET last_fee_scheduler_date = ?, last_fee_scheduler_summary = ? WHERE id = 1'
   ).run(today, summary);
+  const updatedSettings = await getSchoolSettings();
+  if (updatedSettings) await syncRecordToFirestore('school_settings', 1, updatedSettings);
 
   return {
     skipped: false,
@@ -140,6 +155,7 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
 }
 
 let schedulerTimer = null;
+let isSchedulerRunning = false;
 
 /**
  * Starts the daily background timer checking every 60 seconds whether it is time
@@ -149,6 +165,8 @@ export function startDailyFeeScheduler() {
   if (schedulerTimer) return schedulerTimer;
 
   const tick = async () => {
+    if (isSchedulerRunning) return;
+    isSchedulerRunning = true;
     try {
       await pruneExpiredAuthRecords();
       const settings = await getSchoolSettings();
@@ -164,6 +182,8 @@ export function startDailyFeeScheduler() {
       }
     } catch (err) {
       console.error('[FeeScheduler] error:', err.message);
+    } finally {
+      isSchedulerRunning = false;
     }
   };
 

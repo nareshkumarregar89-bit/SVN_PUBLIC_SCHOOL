@@ -61,6 +61,7 @@ import {
   syncRecordToFirestore,
   deleteRecordFromFirestore,
 } from './firebase.js';
+import { ensureVapidKeys, sendPushNotification } from './push.js';
 
 await initDatabase();
 await restoreFromFirestoreIfEmpty();
@@ -939,6 +940,51 @@ app.post('/api/firebase/sync', requireRole('admin'), async (_req, res) => {
   res.json(result);
 });
 
+app.get('/api/push/vapid-public-key', async (_req, res) => {
+  const keys = await ensureVapidKeys();
+  res.json({ publicKey: keys.publicKey });
+});
+
+app.post('/api/push/subscribe', async (req, res) => {
+  const { subscription } = req.body || {};
+  const endpoint = String(subscription?.endpoint || '').trim();
+  if (!endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    return res.status(400).json({ error: 'Invalid push subscription.' });
+  }
+
+  const role = req.auth?.authenticated ? req.auth.role : 'guest';
+  const userId = req.auth?.user?.id || null;
+  const studentIdsJson = JSON.stringify(req.auth?.childIds || []);
+  const nowIso = new Date().toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO push_subscriptions (endpoint, subscription_json, role, user_id, student_ids_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET
+         subscription_json = excluded.subscription_json,
+         role = excluded.role,
+         user_id = excluded.user_id,
+         student_ids_json = excluded.student_ids_json`
+    )
+    .run(endpoint, JSON.stringify(subscription), role, userId, studentIdsJson, nowIso);
+
+  const saved = await db.prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?').get(endpoint);
+  if (saved) void syncRecordToFirestore('push_subscriptions', saved.id, saved);
+  res.json({ ok: true });
+});
+
+app.post('/api/push/unsubscribe', async (req, res) => {
+  const endpoint = String(req.body?.endpoint || '').trim();
+  if (!endpoint) return res.json({ ok: true });
+  const existing = await db.prepare('SELECT id FROM push_subscriptions WHERE endpoint = ?').get(endpoint);
+  if (existing) {
+    await db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(existing.id);
+    void deleteRecordFromFirestore('push_subscriptions', existing.id);
+  }
+  res.json({ ok: true });
+});
+
 app.post('/api/settings/test-whatsapp', requireRole('admin'), async (req, res) => {
   const { phone, recipientName = 'Parent Test', useHelloWorld = false } = req.body || {};
   if (!phone || String(phone).replace(/\D/g, '').length < 10) {
@@ -982,17 +1028,17 @@ app.get('/api/overview', async (req, res) => {
     const placeholders = childIds.map(() => '?').join(',');
     const pendingFees = childIds.length
       ? await db
-          .prepare(
-            `SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM fee_invoices WHERE status = 'pending' AND student_id IN (${placeholders})`
-          )
-          .get(...childIds)
+        .prepare(
+          `SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM fee_invoices WHERE status = 'pending' AND student_id IN (${placeholders})`
+        )
+        .get(...childIds)
       : { cnt: 0, total: 0 };
     const absentCount = childIds.length
       ? ((await db
-          .prepare(
-            `SELECT COUNT(*) AS cnt FROM attendance WHERE status = 'A' AND student_id IN (${placeholders})`
-          )
-          .get(...childIds))?.cnt ?? 0)
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM attendance WHERE status = 'A' AND student_id IN (${placeholders})`
+        )
+        .get(...childIds))?.cnt ?? 0)
       : 0;
     return res.json({
       role: 'parent',
@@ -1012,10 +1058,10 @@ app.get('/api/overview', async (req, res) => {
     const placeholders = scopedIds.map(() => '?').join(',');
     const absentToday = scopedIds.length
       ? ((await db
-          .prepare(
-            `SELECT COUNT(*) AS cnt FROM attendance WHERE date = ? AND status = 'A' AND student_id IN (${placeholders})`
-          )
-          .get(today, ...scopedIds))?.cnt ?? 0)
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM attendance WHERE date = ? AND status = 'A' AND student_id IN (${placeholders})`
+        )
+        .get(today, ...scopedIds))?.cnt ?? 0)
       : 0;
 
     let pendingFeesCount = 0;
@@ -1840,6 +1886,13 @@ app.post('/api/fees', requireRole('admin'), async (req, res) => {
       });
       logs.push(waLog);
     }
+    void sendPushNotification({
+      title: `Absentee Alert: ${item.student_name}`,
+      body: `${item.student_name} (${item.class_name}-${item.section}) aaj (${date}) absent hain.`,
+      url: '/',
+      studentId: item.id,
+      tag: `absent-${item.id}-${date}`,
+    });
   }
 
   res.status(201).json({ createdCount: created.length, latestLog: logs[0] || null });
@@ -1902,6 +1955,8 @@ app.post('/api/fees/:id/remind', requireAuth, async (req, res) => {
     now,
     invoice.id
   );
+  const updatedInv = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(invoice.id);
+  if (updatedInv) void syncRecordToFirestore('fee_invoices', invoice.id, updatedInv);
 
   const settings = await getSchoolSettings();
   const waLog = await sendAutomatedWhatsApp({
@@ -1949,6 +2004,8 @@ app.post('/api/fees/remind-due', requireRole('admin'), async (_req, res) => {
       now,
       invoice.id
     );
+    const updatedInv = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(invoice.id);
+    if (updatedInv) void syncRecordToFirestore('fee_invoices', invoice.id, updatedInv);
     const log = await sendAutomatedWhatsApp({
       recipientName: invoice.parent_name,
       recipientPhone: invoice.parent_whatsapp,
@@ -2266,9 +2323,8 @@ app.get('/api/attendance/absentees', requireRole('admin', 'teacher'), async (req
   const rows = rawAbsentees
     .filter((row) => teacherCanAccessClass(req.auth, row.class_name))
     .map((row) => {
-      const msg = `Namaste ${row.parent_name}, ${row.student_name} (${row.class_name}-${row.section}, Roll ${row.roll_no}) aaj (${date}) ${schoolName} me absent hain.${
-        row.reason ? ` Note: ${row.reason}.` : ''
-      } Sab theek hai? Kripya school office ko reply karein.`;
+      const msg = `Namaste ${row.parent_name}, ${row.student_name} (${row.class_name}-${row.section}, Roll ${row.roll_no}) aaj (${date}) ${schoolName} me absent hain.${row.reason ? ` Note: ${row.reason}.` : ''
+        } Sab theek hai? Kripya school office ko reply karein.`;
       return {
         ...row,
         waMeUrl: buildWaMeUrl(row.parent_whatsapp, msg),
@@ -2370,9 +2426,8 @@ app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (
         recipientPhone: st.parent_whatsapp,
         category: 'attendance',
         title: 'Absentee Alert',
-        messageText: `Namaste ${st.parent_name}, ${st.student_name} (${st.class_name}-${st.section}, Roll ${st.roll_no}) aaj (${date}) ${schoolName} nahi aaye hain.${
-          cleanReason ? `\nNote: ${cleanReason}` : ''
-        }\nSab theek hai? Kripya reply karein.`,
+        messageText: `Namaste ${st.parent_name}, ${st.student_name} (${st.class_name}-${st.section}, Roll ${st.roll_no}) aaj (${date}) ${schoolName} nahi aaye hain.${cleanReason ? `\nNote: ${cleanReason}` : ''
+          }\nSab theek hai? Kripya reply karein.`,
         actionLabel: 'Reply to School Office',
         actionPayload: `ATTENDANCE-${st.roll_no}-${date}`,
         templateName: settings?.whatsapp_template_absent || 'absent_alert',
@@ -2386,6 +2441,13 @@ app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (
       });
       logs.push(waLog);
     }
+    void sendPushNotification({
+      title: `Absentee Alert: ${item.student_name}`,
+      body: `${item.student_name} (${item.class_name}-${item.section}) aaj (${date}) absent hain.`,
+      url: '/',
+      studentId: item.id,
+      tag: `absent-${item.id}-${date}`,
+    });
   }
 
   res.status(201).json({
@@ -2660,6 +2722,13 @@ app.post('/api/notices', requireRole('admin', 'teacher'), async (req, res) => {
 
   const notice = await db.prepare('SELECT * FROM notices WHERE id = ?').get(info.lastInsertRowid);
   void syncRecordToFirestore('notices', notice.id, notice);
+  void sendPushNotification({
+    title: `📢 ${title.trim()}`,
+    body: body.trim(),
+    url: '/',
+    className: audience === 'All Parents' ? null : audience,
+    tag: `notice-${notice.id}`,
+  });
 
   const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
@@ -2917,6 +2986,13 @@ app.post('/api/homework', requireRole('admin', 'teacher'), async (req, res) => {
 
   const created = await db.prepare('SELECT * FROM homework WHERE id = ?').get(info.lastInsertRowid);
   void syncRecordToFirestore('homework', created.id, created);
+  void sendPushNotification({
+    title: `📚 Homework: ${subject.trim()} (${className.trim()})`,
+    body: `${title.trim()} — Due: ${dueDate.trim()}`,
+    url: '/',
+    className: className.trim(),
+    tag: `homework-${created.id}`,
+  });
   let notifiedCount = 0;
 
   if (notifyParents) {
