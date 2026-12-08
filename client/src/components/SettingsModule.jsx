@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Database,
   ExternalLink,
-  HelpCircle,
   MessageCircle,
   QrCode,
   RefreshCw,
@@ -22,7 +21,7 @@ export default function SettingsModule({ onDataChanged }) {
     schoolPhone: '+91 98765 43210',
     upiVpa: 'svnpublicschool@upi',
     upiPayeeName: 'SVN Public School',
-    whatsappMode: 'simulator',
+    whatsappMode: 'wa_web',
     whatsappPhoneNumberId: '',
     whatsappToken: '',
     whatsappWebhookUrl: '',
@@ -108,7 +107,7 @@ export default function SettingsModule({ onDataChanged }) {
         schoolPhone: s.schoolPhone,
         upiVpa: s.upiVpa,
         upiPayeeName: s.upiPayeeName,
-        whatsappMode: s.whatsappMode,
+        whatsappMode: 'wa_web',
         whatsappPhoneNumberId: s.whatsappPhoneNumberId || '',
         whatsappToken: '',
         whatsappWebhookUrl: s.whatsappWebhookUrl || '',
@@ -373,8 +372,8 @@ export default function SettingsModule({ onDataChanged }) {
                 <legend className="mb-2 text-xs font-bold uppercase text-slate-600">
                   Option B — Automatic Live Sending Mode
                 </legend>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 p-3.5 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50/60">
+                <div className="grid gap-3">
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-emerald-600 bg-emerald-50/60 p-3.5">
                     <input
                       type="radio"
                       name="whatsappMode"
@@ -387,57 +386,12 @@ export default function SettingsModule({ onDataChanged }) {
                       <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
                         <span>Live WhatsApp Web (Scan QR)</span>
                         <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
-                          Recommended
+                          Active
                         </span>
                       </span>
                       <span className="mt-0.5 block text-xs text-slate-500">
                         Apne school phone ka WhatsApp QR scan karke 10 sec me live connect karein (No Meta approval needed).
                       </span>
-                    </div>
-                  </label>
-
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 p-3.5 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50/50">
-                    <input
-                      type="radio"
-                      name="whatsappMode"
-                      value="simulator"
-                      checked={form.whatsappMode === 'simulator'}
-                      onChange={(e) => setForm((p) => ({ ...p, whatsappMode: e.target.value }))}
-                      className="mt-1 accent-blue-700"
-                    />
-                    <div>
-                      <span className="block text-sm font-bold text-slate-900">Simulator + wa.me</span>
-                      <span className="text-xs text-slate-500">Portal preview + 1-click manual WhatsApp links.</span>
-                    </div>
-                  </label>
-
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 p-3.5 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50/50">
-                    <input
-                      type="radio"
-                      name="whatsappMode"
-                      value="cloud_api"
-                      checked={form.whatsappMode === 'cloud_api'}
-                      onChange={(e) => setForm((p) => ({ ...p, whatsappMode: e.target.value }))}
-                      className="mt-1 accent-emerald-600"
-                    />
-                    <div>
-                      <span className="block text-sm font-bold text-slate-900">Meta Cloud API</span>
-                      <span className="text-xs text-slate-500">Official Meta Business API (requires verified business).</span>
-                    </div>
-                  </label>
-
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 p-3.5 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50/50">
-                    <input
-                      type="radio"
-                      name="whatsappMode"
-                      value="webhook"
-                      checked={form.whatsappMode === 'webhook'}
-                      onChange={(e) => setForm((p) => ({ ...p, whatsappMode: e.target.value }))}
-                      className="mt-1 accent-indigo-600"
-                    />
-                    <div>
-                      <span className="block text-sm font-bold text-slate-900">WA Gateway / Webhook</span>
-                      <span className="text-xs text-slate-500">UltraMsg, Green-API, AiSensy, Evolution, or n8n.</span>
                     </div>
                   </label>
                 </div>
@@ -550,200 +504,6 @@ export default function SettingsModule({ onDataChanged }) {
                       ✓ Live WhatsApp active on <strong>{waWeb.connectedPhone}</strong>. Ab aap <strong>Notices</strong>, <strong>Fees</strong>, <strong>Attendance</strong>, aur <strong>WA Live Direct Sender</strong> se seedha parents ke phone par real WhatsApp bhej sakte hain.
                     </p>
                   )}
-                </div>
-              )}
-
-              {form.whatsappMode === 'webhook' && (
-                <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
-                  <p className="text-xs font-bold text-indigo-950">
-                    Gateway / Webhook Configuration (Auto-sends to every parent on 1 click)
-                  </p>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="set-wa-webhook-url" className="mb-1 block text-xs font-bold uppercase text-slate-600">
-                        Gateway POST URL *
-                      </label>
-                      <input
-                        id="set-wa-webhook-url"
-                        type="url"
-                        placeholder="https://api.ultramsg.com/instance.../messages/chat"
-                        value={form.whatsappWebhookUrl}
-                        onChange={(e) => setForm((p) => ({ ...p, whatsappWebhookUrl: e.target.value }))}
-                        className="svn-input font-mono text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="set-wa-webhook-secret" className="mb-1 block text-xs font-bold uppercase text-slate-600">
-                        API Token / Secret {hasWebhookSecret ? `(Saved: ${maskedWebhookSecret})` : '(Optional)'}
-                      </label>
-                      <input
-                        id="set-wa-webhook-secret"
-                        type="password"
-                        placeholder={hasWebhookSecret ? 'Leave blank to keep existing secret' : 'Gateway token / bearer key'}
-                        value={form.whatsappWebhookSecret}
-                        onChange={(e) => setForm((p) => ({ ...p, whatsappWebhookSecret: e.target.value }))}
-                        className="svn-input font-mono text-xs"
-                      />
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-indigo-900">
-                    Server sends JSON <code>{'{ to, phone, recipientName, title, body, message, category, token }'}</code> via POST to this URL.
-                  </p>
-                </div>
-              )}
-
-              {form.whatsappMode === 'cloud_api' && (
-                <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="set-wa-phone-id" className="mb-1 block text-xs font-bold uppercase text-slate-600">
-                        Meta Phone Number ID
-                      </label>
-                      <input
-                        id="set-wa-phone-id"
-                        type="text"
-                        placeholder="e.g. 104928374651920"
-                        value={form.whatsappPhoneNumberId}
-                        onChange={(e) => setForm((p) => ({ ...p, whatsappPhoneNumberId: e.target.value }))}
-                        className="svn-input font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="set-wa-token" className="mb-1 block text-xs font-bold uppercase text-slate-600">
-                        Meta Access Token {hasToken ? `(Saved: ${maskedToken})` : ''}
-                      </label>
-                      <input
-                        id="set-wa-token"
-                        type="password"
-                        placeholder={hasToken ? 'Leave blank to keep existing token' : 'Paste EAA... token'}
-                        value={form.whatsappToken}
-                        onChange={(e) => setForm((p) => ({ ...p, whatsappToken: e.target.value }))}
-                        className="svn-input font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  {hasToken && (
-                    <button
-                      type="button"
-                      onClick={handleClearToken}
-                      className="text-xs font-semibold text-red-600 hover:underline"
-                    >
-                      Clear saved Meta API token
-                    </button>
-                  )}
-
-                  <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-700">
-                    <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                      <HelpCircle className="h-4 w-4 text-blue-600" aria-hidden="true" />
-                      <span>How to get real Meta WhatsApp Cloud API keys (requires verified Meta Business):</span>
-                    </div>
-                    <ol className="mt-2 list-decimal space-y-1 pl-4">
-                      <li>
-                        Go to <strong>developers.facebook.com</strong> → Create App → Select <strong>Business</strong> → Add <strong>WhatsApp</strong>.
-                      </li>
-                      <li>
-                        Open <strong>WhatsApp → API Setup</strong> and copy the <strong>Phone Number ID</strong> and <strong>Temporary / System User Access Token</strong>.
-                      </li>
-                      <li>
-                        Paste both above, select <strong>Meta Cloud API</strong>, click Save, and test below!
-                      </li>
-                    </ol>
-                  </div>
-
-                  {/* Meta Approved Templates Toggle */}
-                  <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-                <label className="flex items-center gap-2.5 text-sm font-bold text-slate-800">
-                  <input
-                    type="checkbox"
-                    checked={form.whatsappUseTemplates}
-                    onChange={(e) => setForm((p) => ({ ...p, whatsappUseTemplates: e.target.checked }))}
-                    className="h-4 w-4 accent-blue-700"
-                  />
-                  <span>Use Meta Approved Message Templates (Production Mode)</span>
-                </label>
-                <p className="text-xs text-slate-500">
-                  Meta ke niyam ke hisaab se pehli baar parent ko message bhejne ke liye approved template names use hote hain.
-                </p>
-
-                {form.whatsappUseTemplates && (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="tpl-fee" className="mb-1 block text-[11px] font-bold uppercase text-slate-600">
-                        Fee Reminder Template
-                      </label>
-                      <input
-                        id="tpl-fee"
-                        type="text"
-                        value={form.whatsappTemplateFee}
-                        onChange={(e) => setForm((p) => ({ ...p, whatsappTemplateFee: e.target.value }))}
-                        className="svn-input font-mono text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="tpl-absent" className="mb-1 block text-[11px] font-bold uppercase text-slate-600">
-                        Absent Alert Template
-                      </label>
-                      <input
-                        id="tpl-absent"
-                        type="text"
-                        value={form.whatsappTemplateAbsent}
-                        onChange={(e) => setForm((p) => ({ ...p, whatsappTemplateAbsent: e.target.value }))}
-                        className="svn-input font-mono text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="tpl-notice" className="mb-1 block text-[11px] font-bold uppercase text-slate-600">
-                        School Notice Template
-                      </label>
-                      <input
-                        id="tpl-notice"
-                        type="text"
-                        value={form.whatsappTemplateNotice}
-                        onChange={(e) => setForm((p) => ({ ...p, whatsappTemplateNotice: e.target.value }))}
-                        className="svn-input font-mono text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="tpl-admission" className="mb-1 block text-[11px] font-bold uppercase text-slate-600">
-                        Admission Confirm Template
-                      </label>
-                      <input
-                        id="tpl-admission"
-                        type="text"
-                        value={form.whatsappTemplateAdmission}
-                        onChange={(e) => setForm((p) => ({ ...p, whatsappTemplateAdmission: e.target.value }))}
-                        className="svn-input font-mono text-xs"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2 rounded-xl border border-blue-200 bg-white p-3.5 text-[11px] text-slate-700 space-y-2">
-                      <p className="font-bold text-blue-900">
-                        Copy-Paste These 4 Utility Templates in Meta Business Manager (Language: English `en`):
-                      </p>
-                      <div className="space-y-1.5 font-mono text-[10px] leading-relaxed">
-                        <p>
-                          <strong>1) {form.whatsappTemplateNotice || 'school_notice'}:</strong><br />
-                          {'📢 {{1}}\n{{2}}\n— {{3}}'}
-                        </p>
-                        <p>
-                          <strong>2) {form.whatsappTemplateFee || 'fee_reminder_upi'}:</strong><br />
-                          {'Namaste {{1}}, {{2}} ki {{3}} fees {{4}} due hai (Due Date: {{5}}). Pay via UPI: {{6}}'}
-                        </p>
-                        <p>
-                          <strong>3) {form.whatsappTemplateAbsent || 'absent_alert'}:</strong><br />
-                          {'Namaste {{1}}, {{2}} ({{3}}) aaj ({{4}}) {{5}} me absent hain. Sab theek hai? Kripya reply karein.'}
-                        </p>
-                        <p>
-                          <strong>4) {form.whatsappTemplateAdmission || 'admission_confirm'}:</strong><br />
-                          {'Namaste {{1}}, {{2}} ka {{3}} ke liye admission form mil gaya hai. Application No: {{4}}.'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-                  </div>
                 </div>
               )}
             </div>
