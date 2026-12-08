@@ -336,6 +336,13 @@ export async function initDatabase() {
       age_criteria TEXT NOT NULL DEFAULT ''
     );
 
+    CREATE TABLE IF NOT EXISTS wa_session_store (
+      id TEXT PRIMARY KEY,
+      gz_base64 TEXT NOT NULL,
+      file_count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       endpoint TEXT UNIQUE NOT NULL,

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import {
@@ -9,10 +10,10 @@ import {
   makeWASocket,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
+import { db } from './db.js';
 import {
   clearWaSessionInFirestore,
   restoreWaSessionFromFirestore,
-  saveWaSessionToFirestore,
 } from './firebase.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -48,11 +49,76 @@ let reconnectTimer = null;
 let reconnectAttempts = 0;
 let backupTimer = null;
 
+async function saveWaSessionToDb() {
+  if (!fs.existsSync(sessionDir)) return false;
+  try {
+    const allFiles = fs.readdirSync(sessionDir).filter((f) => f.endsWith('.json'));
+    if (allFiles.length === 0) return false;
+    allFiles.sort((a, b) => (a === 'creds.json' ? -1 : b === 'creds.json' ? 1 : a.localeCompare(b)));
+
+    const bundle = {};
+    for (const file of allFiles) {
+      bundle[file] = fs.readFileSync(path.join(sessionDir, file), 'utf8');
+    }
+    const gzBase64 = zlib.gzipSync(JSON.stringify(bundle)).toString('base64');
+    await db
+      .prepare(
+        `INSERT INTO wa_session_store (id, gz_base64, file_count, updated_at)
+         VALUES ('default', ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           gz_base64 = excluded.gz_base64,
+           file_count = excluded.file_count,
+           updated_at = excluded.updated_at`
+      )
+      .run(gzBase64, allFiles.length, new Date().toISOString());
+    return true;
+  } catch (err) {
+    console.warn('[WA-WEB] Failed to save session to DB:', err.message);
+    return false;
+  }
+}
+
+async function restoreWaSessionFromDb() {
+  if (fs.existsSync(path.join(sessionDir, 'creds.json'))) return true;
+  try {
+    const row = await db.prepare("SELECT gz_base64 FROM wa_session_store WHERE id = 'default'").get();
+    if (row?.gz_base64) {
+      const jsonStr = zlib.gunzipSync(Buffer.from(row.gz_base64, 'base64')).toString('utf8');
+      const filesMap = JSON.parse(jsonStr);
+      fs.mkdirSync(sessionDir, { recursive: true });
+      for (const [fileName, content] of Object.entries(filesMap)) {
+        const safeName = path.basename(fileName);
+        if (!safeName.endsWith('.json')) continue;
+        fs.writeFileSync(path.join(sessionDir, safeName), String(content), 'utf8');
+      }
+      console.log('[WA-WEB] Restored WhatsApp session from Turso/SQLite DB.');
+      return true;
+    }
+  } catch (err) {
+    console.warn('[WA-WEB] Failed to restore session from DB:', err.message);
+  }
+  // Fallback: migrate once from Firestore if an older session exists there
+  const restoredFromFs = await restoreWaSessionFromFirestore(sessionDir);
+  if (restoredFromFs) {
+    void saveWaSessionToDb();
+  }
+  return restoredFromFs;
+}
+
+async function clearWaSessionStorage() {
+  try {
+    await db.prepare("DELETE FROM wa_session_store WHERE id = 'default'").run();
+  } catch {
+    // ignore DB cleanup failure
+  }
+  void clearWaSessionInFirestore();
+}
+
 function scheduleWaSessionBackup() {
   if (backupTimer) return;
   backupTimer = setTimeout(() => {
     backupTimer = null;
-    void saveWaSessionToFirestore(sessionDir);
+    void saveWaSessionToDb();
   }, 90_000);
 }
 
@@ -108,7 +174,7 @@ export async function disconnectWaWebSession({ clearAuth = true } = {}) {
   }
   if (clearAuth) {
     clearSessionDir();
-    void clearWaSessionInFirestore();
+    void clearWaSessionStorage();
   }
   state.status = 'disconnected';
   state.qrDataUrl = '';
@@ -140,9 +206,9 @@ export async function startWaWebSession({ resetAuth = false } = {}) {
     }
     if (resetAuth) {
       clearSessionDir();
-      void clearWaSessionInFirestore();
+      void clearWaSessionStorage();
     } else if (!hasSavedWaSession()) {
-      await restoreWaSessionFromFirestore(sessionDir);
+      await restoreWaSessionFromDb();
     }
 
     fs.mkdirSync(sessionDir, { recursive: true });
@@ -200,7 +266,7 @@ export async function startWaWebSession({ resetAuth = false } = {}) {
         state.connectedPhone = formatJidPhone(sock.user?.id);
         state.connectedName = sock.user?.name || 'Linked WhatsApp';
         state.lastConnectedAt = new Date().toISOString();
-        void saveWaSessionToFirestore(sessionDir);
+        void saveWaSessionToDb();
       }
 
       if (connection === 'close') {
@@ -213,7 +279,7 @@ export async function startWaWebSession({ resetAuth = false } = {}) {
         if (manualStop || loggedOut) {
           if (loggedOut) {
             clearSessionDir();
-            void clearWaSessionInFirestore();
+            void clearWaSessionStorage();
             state.lastError = 'WhatsApp Web session was logged out from your phone. Scan QR again to reconnect.';
           } else {
             state.lastError = '';
@@ -311,7 +377,7 @@ export async function sendWaWebText(e164Digits, messageText) {
 export async function autoResumeWaWebIfConfigured(whatsappMode) {
   if (whatsappMode !== 'wa_web') return;
   if (!hasSavedWaSession()) {
-    await restoreWaSessionFromFirestore(sessionDir);
+    await restoreWaSessionFromDb();
   }
   if (hasSavedWaSession()) {
     startWaWebSession().catch((err) => {
