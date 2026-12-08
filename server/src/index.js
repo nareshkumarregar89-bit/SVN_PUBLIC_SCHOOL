@@ -2253,7 +2253,7 @@ app.get('/api/attendance/absentees', requireRole('admin', 'teacher'), async (req
   const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
 
-  const rows = await db
+  const rawAbsentees = await db
     .prepare(
       `SELECT a.id AS attendance_id, a.date, a.reason, a.marked_at, a.alert_sent,
               s.id AS student_id, s.roll_no, s.student_name, s.class_name, s.section, s.parent_name, s.parent_whatsapp
@@ -2262,7 +2262,8 @@ app.get('/api/attendance/absentees', requireRole('admin', 'teacher'), async (req
        WHERE a.date = ? AND a.status = 'A'
        ORDER BY s.class_name ASC, CAST(s.roll_no AS INTEGER) ASC`
     )
-    .all(date)
+    .all(date);
+  const rows = rawAbsentees
     .filter((row) => teacherCanAccessClass(req.auth, row.class_name))
     .map((row) => {
       const msg = `Namaste ${row.parent_name}, ${row.student_name} (${row.class_name}-${row.section}, Roll ${row.roll_no}) aaj (${date}) ${schoolName} me absent hain.${
@@ -2435,14 +2436,15 @@ app.get('/api/results', async (req, res) => {
   }
 
   if (!rollNo) {
-    let all = await db
+    const rawResults = await db
       .prepare(
         `SELECT r.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name
          FROM exam_results r
          JOIN students s ON s.id = r.student_id
          ORDER BY CAST(s.roll_no AS INTEGER) ASC`
       )
-      .all()
+      .all();
+    let all = rawResults
       .map((row) => ({
         ...row,
         subjects: JSON.parse(row.subjects_json),
