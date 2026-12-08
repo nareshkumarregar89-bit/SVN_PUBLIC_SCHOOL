@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   CheckCircle2,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
@@ -281,6 +282,75 @@ export default function StudentsModule({ role = 'admin', permissions = {}, onDat
     return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
   };
 
+  const handleExportCsv = () => {
+    if (!students.length) return;
+    const headers = [
+      'SR No',
+      'Roll No',
+      'Student Name',
+      'Gender',
+      'DOB',
+      'Class',
+      'Section',
+      'Category',
+      'Caste',
+      'Father Name',
+      'Father Mobile',
+      'Father Occupation',
+      'Mother Name',
+      'Mother Mobile',
+      'Mother Occupation',
+      'Parent WhatsApp',
+      'Email',
+      'Address',
+      'City',
+      'Admission Date',
+    ];
+    const safeCell = (val) => {
+      let s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const rows = students.map((st) =>
+      [
+        st.sr_no || st.admission_no,
+        st.roll_no,
+        st.student_name,
+        st.gender,
+        st.dob,
+        st.class_name,
+        st.section,
+        st.category,
+        st.caste,
+        st.father_name || st.parent_name,
+        st.father_mobile,
+        st.father_occupation,
+        st.mother_name,
+        st.mother_mobile,
+        st.mother_occupation,
+        st.parent_whatsapp,
+        st.email,
+        st.address,
+        st.city,
+        st.admission_date,
+      ]
+        .map(safeCell)
+        .join(',')
+    );
+    const csv = `\uFEFF${[headers.map(safeCell).join(','), ...rows].join('\r\n')}`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const today = new Date().toISOString().slice(0, 10);
+    a.download = `SVN_Students_${filterClass === 'All' ? 'All' : filterClass.replace(/\s+/g, '_')}_${today}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setBanner(`Exported ${students.length} student records to CSV (Excel-ready).`);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -298,16 +368,28 @@ export default function StudentsModule({ role = 'admin', permissions = {}, onDat
           </p>
         </div>
 
-        {canModify && (
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={openAddModal}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-800"
+            onClick={handleExportCsv}
+            disabled={loading || students.length === 0}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-800 shadow-xs hover:bg-emerald-100 disabled:opacity-50"
           >
-            <UserPlus className="h-4 w-4" aria-hidden="true" />
-            <span>Add New Student</span>
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span>Export Excel (CSV)</span>
           </button>
-        )}
+
+          {canModify && (
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-800"
+            >
+              <UserPlus className="h-4 w-4" aria-hidden="true" />
+              <span>Add New Student</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Live MIS Stats Strip */}
