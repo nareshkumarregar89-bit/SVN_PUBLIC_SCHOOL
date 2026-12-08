@@ -225,6 +225,8 @@ export async function syncAllToFirestore() {
 
 const RESTORE_ORDER = [
   'school_settings',
+  'users',
+  'sessions',
   'fee_structures',
   'transport_routes',
   'holidays',

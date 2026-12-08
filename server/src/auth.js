@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { db, getRolePermissions } from './db.js';
 import { phoneLast10 } from './password.js';
+import { deleteRecordFromFirestore, syncRecordToFirestore } from './firebase.js';
 
 export const SESSION_COOKIE_NAME = 'svn_session';
 const SESSION_TTL_DAYS = 14;
@@ -49,6 +50,8 @@ export async function createSession({
   const token = crypto.randomBytes(32).toString('hex');
   const now = new Date();
   const expires = new Date(now.getTime() + SESSION_TTL_DAYS * 86400000);
+  const createdAt = now.toISOString();
+  const expiresAt = expires.toISOString();
   await db.prepare(
     `INSERT INTO sessions (token, role, user_id, parent_phone, parent_name, parent_student_id, parent_username, created_at, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -60,15 +63,27 @@ export async function createSession({
     parentName,
     parentStudentId,
     parentUsername,
-    now.toISOString(),
-    expires.toISOString()
+    createdAt,
+    expiresAt
   );
+  void syncRecordToFirestore('sessions', token, {
+    token,
+    role,
+    user_id: userId,
+    parent_phone: parentPhone,
+    parent_name: parentName,
+    parent_student_id: parentStudentId,
+    parent_username: parentUsername,
+    created_at: createdAt,
+    expires_at: expiresAt,
+  });
   return { token, expires };
 }
 
 export async function deleteSession(token) {
   if (!token) return;
   await db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  void deleteRecordFromFirestore('sessions', token);
 }
 
 export function isHttpsRequest(req) {
