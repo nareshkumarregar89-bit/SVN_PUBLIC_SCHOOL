@@ -204,6 +204,17 @@ const admissionLimiter = createRateLimiter({
   message: 'Too many admission submissions from this device. Please try again later.',
 });
 
+function getPortalUrl(req) {
+  const envUrl = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+  if (envUrl) return envUrl;
+  const host = req?.get?.('host') || '';
+  if (host && !host.startsWith('localhost') && !host.startsWith('127.0.0.1')) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    return `${proto}://${host}`;
+  }
+  return 'https://svn-public-school.onrender.com';
+}
+
 async function buildPublicConfig() {
   const s = await getSchoolSettings();
   const parentPerm = await getRolePermissions('parent');
@@ -1522,14 +1533,15 @@ app.post('/api/students', requireAuth, async (req, res) => {
   if (isAdminUser && sendCredentialsWhatsapp && (cleanParentUsername || cleanParentPassword)) {
     const settings = await getSchoolSettings();
     const schoolName = settings?.school_name || 'SVN Public School';
+    const portalUrl = getPortalUrl(req);
     whatsappLog = await sendAutomatedWhatsApp({
       recipientName: student.parent_name,
       recipientPhone: student.parent_whatsapp,
       category: 'notice',
       title: 'Parent Portal Login Details',
-      messageText: `Namaste ${student.parent_name}! ${schoolName} Parent Portal login details for ${student.student_name} (${student.class_name}-${student.section}):\nUsername: ${cleanParentUsername || student.parent_whatsapp}\nPassword: ${cleanParentPassword}\n\nPlease keep these details private. You can reset your password anytime using your registered mobile number.`,
-      actionLabel: 'Parent Login Ready',
-      actionPayload: cleanParentUsername || student.roll_no,
+      messageText: `Namaste ${student.parent_name}! ${schoolName} Parent Portal login details for ${student.student_name} (${student.class_name}-${student.section}):\nWebsite Link: ${portalUrl}\nUsername: ${cleanParentUsername || student.parent_whatsapp}\nPassword: ${cleanParentPassword}\n\nPlease keep these details private. You can reset your password anytime using your registered mobile number.`,
+      actionLabel: 'Open Parent Portal',
+      actionPayload: portalUrl,
     });
   }
 
@@ -1646,6 +1658,7 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
   if (isAdminUser && sendCredentialsWhatsapp && (nextParentUsername || cleanNewPw)) {
     const settings = await getSchoolSettings();
     const schoolName = settings?.school_name || 'SVN Public School';
+    const portalUrl = getPortalUrl(req);
     const pwLine = cleanNewPw
       ? `Password: ${cleanNewPw}`
       : 'Password: (Use your existing password or Forgot Password option)';
@@ -1654,9 +1667,9 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
       recipientPhone: updated.parent_whatsapp,
       category: 'notice',
       title: 'Parent Portal Login Details',
-      messageText: `Namaste ${updated.parent_name}! ${schoolName} Parent Portal login details for ${updated.student_name} (${updated.class_name}-${updated.section}):\nUsername: ${nextParentUsername || updated.parent_whatsapp}\n${pwLine}\n\nPlease keep these details private. You can reset your password anytime using your registered mobile number.`,
-      actionLabel: 'Parent Login Ready',
-      actionPayload: nextParentUsername || updated.roll_no,
+      messageText: `Namaste ${updated.parent_name}! ${schoolName} Parent Portal login details for ${updated.student_name} (${updated.class_name}-${updated.section}):\nWebsite Link: ${portalUrl}\nUsername: ${nextParentUsername || updated.parent_whatsapp}\n${pwLine}\n\nPlease keep these details private. You can reset your password anytime using your registered mobile number.`,
+      actionLabel: 'Open Parent Portal',
+      actionPayload: portalUrl,
     });
   }
 
