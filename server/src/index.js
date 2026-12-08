@@ -204,9 +204,9 @@ const admissionLimiter = createRateLimiter({
   message: 'Too many admission submissions from this device. Please try again later.',
 });
 
-function buildPublicConfig() {
-  const s = getSchoolSettings();
-  const parentPerm = getRolePermissions('parent');
+async function buildPublicConfig() {
+  const s = await getSchoolSettings();
+  const parentPerm = await getRolePermissions('parent');
   return {
     schoolName: s.school_name,
     schoolTagline: s.school_tagline,
@@ -236,7 +236,7 @@ function buildPublicConfig() {
 
 // Health & Mode Check (WhatsApp connection details restricted to authenticated staff)
 app.get('/api/health', async (req, res) => {
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const isStaff = req.auth?.authenticated && (req.auth.role === 'admin' || req.auth.role === 'teacher');
   if (!isStaff) {
     return res.json({
@@ -266,13 +266,13 @@ app.get('/api/health', async (req, res) => {
 // CRM AUTHENTICATION & PORTAL BOOTSTRAP
 // ============================
 app.get('/api/auth/me', async (req, res) => {
-  const publicConfig = buildPublicConfig();
+  const publicConfig = await buildPublicConfig();
   if (!req.auth?.authenticated) {
     return res.json({
       authenticated: false,
       role: 'guest',
       user: null,
-      permissions: getRolePermissions('parent'),
+      permissions: await getRolePermissions('parent'),
       children: [],
       publicConfig,
     });
@@ -317,7 +317,7 @@ app.post('/api/auth/login', loginIpLimiter, loginAccountLimiter, async (req, res
       return res.status(403).json({ error: 'Your account has been deactivated by the school admin.' });
     }
 
-    const { token } = createSession({ role: matched.role, userId: matched.id });
+    const { token } = await createSession({ role: matched.role, userId: matched.id });
     setSessionCookie(res, token, req);
 
     return res.json({
@@ -332,12 +332,12 @@ app.post('/api/auth/login', loginIpLimiter, loginAccountLimiter, async (req, res
         assignedClassesText: matched.assigned_classes,
         subject: matched.subject,
       },
-      permissions: matched.role === 'admin' ? { isAdmin: true } : getRolePermissions('teacher'),
+      permissions: matched.role === 'admin' ? { isAdmin: true } : await getRolePermissions('teacher'),
     });
   }
 
   if (role === 'parent') {
-    const parentPerms = getRolePermissions('parent');
+    const parentPerms = await getRolePermissions('parent');
     const allStudents = await db.prepare('SELECT * FROM students ORDER BY class_name ASC, CAST(roll_no AS INTEGER) ASC').all();
     const byUsername = allStudents.filter(
       (s) => s.parent_username && s.parent_username.trim().toLowerCase() === cleanId.toLowerCase()
@@ -403,7 +403,7 @@ app.post('/api/auth/login', loginIpLimiter, loginAccountLimiter, async (req, res
           : verifiedChildren
     ).map(sanitizeStudent);
 
-    const { token } = createSession({
+    const { token } = await createSession({
       role: 'parent',
       parentPhone: resolvedPhone10,
       parentName: primaryChild.parent_name,
@@ -438,7 +438,7 @@ app.post('/api/auth/parent-forgot-password/request', otpRequestLimiter, async (r
     return res.status(400).json({ error: 'Please enter a valid 10-digit registered parent mobile number.' });
   }
 
-  const matched = getParentChildren(phone10);
+  const matched = await getParentChildren(phone10);
   const maskedPhone = `+91 ••••••${phone10.slice(-4)}`;
   if (matched.length === 0) {
     // Generic response prevents mobile number enumeration
@@ -477,7 +477,7 @@ app.post('/api/auth/parent-forgot-password/request', otpRequestLimiter, async (r
      VALUES (?, ?, ?, 0, 0, ?)`
   ).run(phone10, hashPassword(otp), expiresAt, now.toISOString());
 
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
   const waLog = await sendAutomatedWhatsApp({
     recipientName: matched[0].parent_name,
@@ -513,7 +513,7 @@ app.post('/api/auth/parent-forgot-password/reset', otpResetLimiter, async (req, 
     return res.status(400).json({ error: 'New password must be at least 6 characters.' });
   }
 
-  const matched = getParentChildren(phone10);
+  const matched = await getParentChildren(phone10);
   if (matched.length === 0) {
     return res.status(400).json({ error: 'Invalid or expired OTP.' });
   }
@@ -551,14 +551,14 @@ app.post('/api/auth/parent-forgot-password/reset', otpResetLimiter, async (req, 
   );
   for (const st of matched) {
     updateStmt.run(newHash, st.id);
-    invalidateParentSessions({
+    await invalidateParentSessions({
       studentId: st.id,
       phone10,
       username: st.parent_username || '',
     });
   }
 
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
   await sendAutomatedWhatsApp({
     recipientName: matched[0].parent_name,
@@ -582,7 +582,7 @@ app.post('/api/auth/parent-forgot-password/reset', otpResetLimiter, async (req, 
 
 app.post('/api/auth/logout', async (req, res) => {
   if (req.auth?.token) {
-    deleteSession(req.auth.token);
+    await deleteSession(req.auth.token);
   }
   clearSessionCookie(res, req);
   res.json({ ok: true });
@@ -598,14 +598,14 @@ app.post('/api/auth/change-password', requireRole('admin', 'teacher'), async (re
     return res.status(400).json({ error: 'Current password is incorrect.' });
   }
   await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword.trim()), user.id);
-  invalidateUserSessions(user.id, req.auth.token);
+  await invalidateUserSessions(user.id, req.auth.token);
   res.json({ ok: true });
 });
 
 // Public non-sensitive portal data
 app.get('/api/public/portal', async (_req, res) => {
   const today = new Date().toISOString().slice(0, 10);
-  const publicConfig = buildPublicConfig();
+  const publicConfig = await buildPublicConfig();
   const notices = publicConfig.showNoticesPublic
     ? await db.prepare("SELECT * FROM notices WHERE audience = 'All Parents' ORDER BY id DESC LIMIT 10").all()
     : [];
@@ -629,7 +629,7 @@ app.get('/api/public/portal', async (_req, res) => {
     galleryItems,
     teachersShowcase,
     transportRoutes,
-    todayHoliday: checkHoliday(today),
+    todayHoliday: await checkHoliday(today),
   });
 });
 
@@ -736,7 +736,7 @@ app.put('/api/crm/users/:id', requireRole('admin'), async (req, res) => {
   );
 
   if (isActive === false || cleanNewPw) {
-    invalidateUserSessions(existing.id, cleanNewPw && existing.id === req.auth.user.id ? req.auth.token : '');
+    await invalidateUserSessions(existing.id, cleanNewPw && existing.id === req.auth.user.id ? req.auth.token : '');
   }
 
   const updated = await db
@@ -766,8 +766,8 @@ app.delete('/api/crm/users/:id', requireRole('admin'), async (req, res) => {
 
 app.get('/api/crm/permissions', requireRole('admin'), async (_req, res) => {
   res.json({
-    teacher: getRolePermissions('teacher'),
-    parent: getRolePermissions('parent'),
+    teacher: await getRolePermissions('teacher'),
+    parent: await getRolePermissions('parent'),
   });
 });
 
@@ -776,7 +776,7 @@ app.put('/api/crm/permissions/:role', requireRole('admin'), async (req, res) => 
   if (role !== 'teacher' && role !== 'parent') {
     return res.status(400).json({ error: 'Role must be teacher or parent.' });
   }
-  const updated = updateRolePermissions(role, req.body || {});
+  const updated = await updateRolePermissions(role, req.body || {});
   res.json({ ok: true, role, permissions: updated });
 });
 
@@ -784,8 +784,8 @@ app.put('/api/crm/permissions/:role', requireRole('admin'), async (req, res) => 
 // SCHOOL SETTINGS (ADMIN ONLY)
 // ============================
 app.get('/api/settings', requireRole('admin'), async (_req, res) => {
-  const s = getSchoolSettings();
-  const sampleUpiLink = buildUpiLink({
+  const s = await getSchoolSettings();
+  const sampleUpiLink = await buildUpiLink({
     amount: 2500,
     studentName: 'Sample Student',
     billingMonth: 'Tuition Fee',
@@ -933,7 +933,7 @@ app.post('/api/settings/test-whatsapp', requireRole('admin'), async (req, res) =
   if (!phone || String(phone).replace(/\D/g, '').length < 10) {
     return res.status(400).json({ error: 'Enter a valid 10-digit WhatsApp number to test.' });
   }
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const waLog = await sendAutomatedWhatsApp({
     recipientName,
     recipientPhone: phone,
@@ -955,7 +955,7 @@ app.post('/api/settings/test-whatsapp', requireRole('admin'), async (req, res) =
 // Role-Aware Overview Stats
 app.get('/api/overview', async (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
-  const todayHoliday = checkHoliday(today);
+  const todayHoliday = await checkHoliday(today);
   const noticesCount = await db.prepare('SELECT COUNT(*) AS cnt FROM notices').get().cnt;
 
   if (!req.auth?.authenticated) {
@@ -1073,7 +1073,7 @@ app.get('/api/holidays', async (req, res) => {
   }
 
   const { month } = req.query;
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   let rows;
   if (month && /^\d{4}-\d{2}$/.test(month)) {
     rows = await db.prepare('SELECT * FROM holidays WHERE date LIKE ? ORDER BY date ASC').all(`${month}%`);
@@ -1088,7 +1088,7 @@ app.get('/api/holidays', async (req, res) => {
 
 app.get('/api/holidays/check', async (req, res) => {
   const date = req.query.date || new Date().toISOString().slice(0, 10);
-  res.json({ date, ...checkHoliday(date) });
+  res.json({ date, ...await checkHoliday(date) });
 });
 
 app.patch('/api/holidays/sunday-rule', requireAuth, async (req, res) => {
@@ -1141,7 +1141,7 @@ app.post('/api/holidays', requireAuth, async (req, res) => {
 
   let broadcastCount = 0;
   if (notifyParents) {
-    const settings = getSchoolSettings();
+    const settings = await getSchoolSettings();
     const schoolName = settings?.school_name || 'SVN Public School';
     const rangeLabel = savedDates.length > 1 ? `${savedDates[0]} to ${savedDates[savedDates.length - 1]}` : savedDates[0];
     const students = await db.prepare('SELECT * FROM students').all();
@@ -1206,7 +1206,7 @@ app.get('/api/admissions', requireAuth, async (req, res) => {
 });
 
 app.post('/api/admissions', admissionLimiter, async (req, res) => {
-  const publicConfig = buildPublicConfig();
+  const publicConfig = await buildPublicConfig();
   if (req.auth.role !== 'admin' && !publicConfig.admissionsOpen) {
     return res.status(403).json({ error: 'Online admissions are currently closed by School Admin.' });
   }
@@ -1251,7 +1251,7 @@ app.post('/api/admissions', admissionLimiter, async (req, res) => {
   const admission = await db.prepare('SELECT * FROM admissions WHERE id = ?').get(info.lastInsertRowid);
   void syncRecordToFirestore('admissions', admission.id, admission);
 
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const waLog = await sendAutomatedWhatsApp({
     recipientName: parentName.trim(),
     recipientPhone: normalizedPhone,
@@ -1520,7 +1520,7 @@ app.post('/api/students', requireAuth, async (req, res) => {
 
   let whatsappLog = null;
   if (isAdminUser && sendCredentialsWhatsapp && (cleanParentUsername || cleanParentPassword)) {
-    const settings = getSchoolSettings();
+    const settings = await getSchoolSettings();
     const schoolName = settings?.school_name || 'SVN Public School';
     whatsappLog = await sendAutomatedWhatsApp({
       recipientName: student.parent_name,
@@ -1632,7 +1632,7 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
       nextParentUsername.toLowerCase() !== (existing.parent_username || '').toLowerCase() ||
       phoneLast10(normalizedPhone) !== phoneLast10(existing.parent_whatsapp))
   ) {
-    invalidateParentSessions({
+    await invalidateParentSessions({
       studentId: existing.id,
       phone10: phoneLast10(existing.parent_whatsapp),
       username: existing.parent_username || '',
@@ -1644,7 +1644,7 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
 
   let whatsappLog = null;
   if (isAdminUser && sendCredentialsWhatsapp && (nextParentUsername || cleanNewPw)) {
-    const settings = getSchoolSettings();
+    const settings = await getSchoolSettings();
     const schoolName = settings?.school_name || 'SVN Public School';
     const pwLine = cleanNewPw
       ? `Password: ${cleanNewPw}`
@@ -1720,7 +1720,7 @@ app.get('/api/fees', requireAuth, async (req, res) => {
 
   const enriched = await Promise.all(
     rows.map(async (row) => {
-      const upiLink = buildUpiLink({
+      const upiLink = await buildUpiLink({
         amount: row.amount,
         studentName: row.student_name,
         billingMonth: row.billing_month,
@@ -1791,7 +1791,7 @@ app.post('/api/fees', requireRole('admin'), async (req, res) => {
     created.push(invId);
 
     if (sendWhatsappReminder) {
-      const upiLink = buildUpiLink({
+      const upiLink = await buildUpiLink({
         amount: finalAmount,
         studentName: st.student_name,
         billingMonth: billingMonth.trim(),
@@ -1801,7 +1801,7 @@ app.post('/api/fees', requireRole('admin'), async (req, res) => {
         new Date().toISOString(),
         invId
       );
-      const settings = getSchoolSettings();
+      const settings = await getSchoolSettings();
       const waLog = await sendAutomatedWhatsApp({
         recipientName: st.parent_name,
         recipientPhone: st.parent_whatsapp,
@@ -1872,7 +1872,7 @@ app.post('/api/fees/:id/remind', requireAuth, async (req, res) => {
   }
   if (invoice.status === 'paid') return res.status(400).json({ error: 'Fee is already paid.' });
 
-  const upiLink = buildUpiLink({
+  const upiLink = await buildUpiLink({
     amount: invoice.amount,
     studentName: invoice.student_name,
     billingMonth: invoice.billing_month,
@@ -1885,7 +1885,7 @@ app.post('/api/fees/:id/remind', requireAuth, async (req, res) => {
     invoice.id
   );
 
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const waLog = await sendAutomatedWhatsApp({
     recipientName: invoice.parent_name,
     recipientPhone: invoice.parent_whatsapp,
@@ -1909,7 +1909,7 @@ app.post('/api/fees/:id/remind', requireAuth, async (req, res) => {
 });
 
 app.post('/api/fees/remind-due', requireRole('admin'), async (_req, res) => {
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const pending = await db
     .prepare(
       `SELECT f.*, s.student_name, s.parent_name, s.parent_whatsapp
@@ -1921,7 +1921,7 @@ app.post('/api/fees/remind-due', requireRole('admin'), async (_req, res) => {
   const now = new Date().toISOString();
   const logs = [];
   for (const invoice of pending) {
-    const upiLink = buildUpiLink({
+    const upiLink = await buildUpiLink({
       amount: invoice.amount,
       studentName: invoice.student_name,
       billingMonth: invoice.billing_month,
@@ -2075,7 +2075,7 @@ app.get('/api/fees/:id/receipt.pdf', requireAuth, async (req, res) => {
     }
   }
 
-  streamFeeReceiptPdf(res, row, row);
+  await streamFeeReceiptPdf(res, row, row);
 });
 
 // ============================
@@ -2132,7 +2132,7 @@ app.get('/api/attendance', requireRole('admin', 'teacher'), async (req, res) => 
     };
   });
 
-  res.json({ date, className, holidayInfo: checkHoliday(date), students: rows });
+  res.json({ date, className, holidayInfo: await checkHoliday(date), students: rows });
 });
 
 app.post('/api/attendance', requireRole('admin', 'teacher'), async (req, res) => {
@@ -2175,7 +2175,7 @@ app.post('/api/attendance/send-absent-alerts', requireRole('admin', 'teacher'), 
 
   const date = req.body?.date || new Date().toISOString().slice(0, 10);
   const className = req.body?.className;
-  const holidayInfo = checkHoliday(date);
+  const holidayInfo = await checkHoliday(date);
 
   if (holidayInfo.isHoliday) {
     return res.json({
@@ -2199,7 +2199,7 @@ app.post('/api/attendance/send-absent-alerts', requireRole('admin', 'teacher'), 
     params.push(className);
   }
 
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
   const absentees = await db
     .prepare(query)
@@ -2234,7 +2234,7 @@ app.post('/api/attendance/send-absent-alerts', requireRole('admin', 'teacher'), 
 
 app.get('/api/attendance/absentees', requireRole('admin', 'teacher'), async (req, res) => {
   const date = req.query.date || new Date().toISOString().slice(0, 10);
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
 
   const rows = await db
@@ -2258,7 +2258,7 @@ app.get('/api/attendance/absentees', requireRole('admin', 'teacher'), async (req
       };
     });
 
-  res.json({ date, holidayInfo: checkHoliday(date), absentees: rows });
+  res.json({ date, holidayInfo: await checkHoliday(date), absentees: rows });
 });
 
 app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (req, res) => {
@@ -2274,7 +2274,7 @@ app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (
     autoSendWhatsapp = true,
   } = req.body || {};
 
-  const holidayInfo = checkHoliday(date);
+  const holidayInfo = await checkHoliday(date);
   if (holidayInfo.isHoliday) {
     return res.json({
       holidayBlocked: true,
@@ -2329,7 +2329,7 @@ app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (
     (req.auth.role === 'admin' || Boolean(req.auth.permissions?.sendAbsentWhatsapp));
 
   const now = new Date().toISOString();
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
   const cleanReason = String(reason || '').trim();
 
@@ -2579,7 +2579,7 @@ app.get('/api/results/:rollNo/report-card.pdf', async (req, res) => {
     return res.status(403).json({ error: 'You can only download report cards for your own child.' });
   }
 
-  streamReportCardPdf(res, row, row);
+  await streamReportCardPdf(res, row, row);
 });
 
 // ============================
@@ -2643,7 +2643,7 @@ app.post('/api/notices', requireRole('admin', 'teacher'), async (req, res) => {
   const notice = await db.prepare('SELECT * FROM notices WHERE id = ?').get(info.lastInsertRowid);
   void syncRecordToFirestore('notices', notice.id, notice);
 
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
   const formattedNotice = `📢 *${schoolName} — ${title.trim()}*\n_(Audience: ${audience})_\n\n${body.trim()}`;
   const batch = await broadcastWhatsAppToStudents({
@@ -2730,7 +2730,7 @@ app.post('/api/whatsapp-web/connect', requireRole('admin'), async (req, res) => 
     const resetAuth = Boolean(req.body?.resetAuth);
     const activateMode = req.body?.activateMode !== false;
     if (activateMode) {
-      updateSchoolSettings({ whatsappMode: 'wa_web' });
+      await updateSchoolSettings({ whatsappMode: 'wa_web' });
     }
     const status = await startWaWebSession({ resetAuth });
     res.json(status);
@@ -2773,7 +2773,7 @@ app.post('/api/whatsapp/send-custom', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Subject/title and message text are required.' });
   }
 
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
   const cleanTitle = title.trim();
   const formattedBody = `${message.trim()}\n— ${schoolName}`;
@@ -2902,7 +2902,7 @@ app.post('/api/homework', requireRole('admin', 'teacher'), async (req, res) => {
   let notifiedCount = 0;
 
   if (notifyParents) {
-    const settings = getSchoolSettings();
+    const settings = await getSchoolSettings();
     const schoolName = settings?.school_name || 'SVN Public School';
     const classStudents = await db.prepare('SELECT * FROM students WHERE class_name = ?').all(className.trim());
     const seen = new Set();
@@ -3070,7 +3070,7 @@ app.patch('/api/leaves/:id', requireRole('admin', 'teacher'), async (req, res) =
     row.id
   );
   if (status === 'Approved' || status === 'Rejected') {
-    const settings = getSchoolSettings();
+    const settings = await getSchoolSettings();
     await sendAutomatedWhatsApp({
       recipientName: row.parent_name,
       recipientPhone: row.parent_whatsapp,
