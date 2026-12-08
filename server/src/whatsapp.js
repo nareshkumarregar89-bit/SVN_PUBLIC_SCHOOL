@@ -130,7 +130,7 @@ export async function sendAutomatedWhatsApp({
   templateLang = null,
   forceTemplate = false,
 }) {
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const normalizedPhone = normalizePhone(recipientPhone);
   const token = (settings?.whatsapp_token || process.env.WHATSAPP_TOKEN || '').trim();
   const phoneId = (settings?.whatsapp_phone_number_id || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
@@ -187,7 +187,7 @@ export async function sendAutomatedWhatsApp({
     ) {
       try {
         const invoiceId = Number(attachmentUrl.match(/^\/api\/fees\/(\d+)\/receipt\.pdf$/)[1]);
-        const row = db
+        const row = await db
           .prepare(
             `SELECT f.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name, s.parent_whatsapp
              FROM fee_invoices f JOIN students s ON s.id = f.student_id
@@ -328,7 +328,7 @@ export async function sendAutomatedWhatsApp({
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const info = stmt.run(
+  const info = await stmt.run(
     recipientName,
     normalizedPhone,
     category,
@@ -343,7 +343,7 @@ export async function sendAutomatedWhatsApp({
     createdAt
   );
 
-  const row = db.prepare('SELECT * FROM whatsapp_logs WHERE id = ?').get(info.lastInsertRowid);
+  const row = await db.prepare('SELECT * FROM whatsapp_logs WHERE id = ?').get(info.lastInsertRowid);
   return {
     ...row,
     wa_me_url: buildWaMeUrl(normalizedPhone, `${title}\n\n${enrichedMessageText}`),
@@ -364,7 +364,7 @@ export async function broadcastWhatsAppToStudents({
   templateParams = [],
   skipExternalDelivery = false,
 }) {
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const seenPhones = new Set();
   const logs = [];
   let waWebDispatched = 0;
@@ -376,7 +376,7 @@ export async function broadcastWhatsAppToStudents({
 
     if (skipExternalDelivery) {
       const createdAt = new Date().toISOString();
-      const info = db
+      const info = await db
         .prepare(
           `INSERT INTO whatsapp_logs (
             recipient_name, recipient_phone, category, title, message_text,
@@ -394,7 +394,7 @@ export async function broadcastWhatsAppToStudents({
           actionPayload,
           createdAt
         );
-      const row = db.prepare('SELECT * FROM whatsapp_logs WHERE id = ?').get(info.lastInsertRowid);
+      const row = await db.prepare('SELECT * FROM whatsapp_logs WHERE id = ?').get(info.lastInsertRowid);
       logs.push({ ...row, wa_me_url: buildWaMeUrl(row.recipient_phone, `${title}\n\n${messageText}`) });
       continue;
     }
@@ -460,8 +460,8 @@ export async function broadcastWhatsAppToStudents({
 /**
  * Generates an NPCI-compliant UPI deep link using live School Settings.
  */
-export function buildUpiLink({ amount, studentName, billingMonth, invoiceId }) {
-  const settings = getSchoolSettings();
+export async function buildUpiLink({ amount, studentName, billingMonth, invoiceId }) {
+  const settings = await getSchoolSettings();
   const pa = settings?.upi_vpa || process.env.UPI_VPA || 'svnpublicschool@upi';
   const pn = settings?.upi_payee_name || process.env.UPI_PAYEE_NAME || 'SVN Public School';
   const tn = `Fee ${billingMonth} - ${studentName} (INV-${invoiceId})`;

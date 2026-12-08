@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Database,
   ExternalLink,
   HelpCircle,
   MessageCircle,
@@ -60,6 +61,34 @@ export default function SettingsModule({ onDataChanged }) {
   });
   const [waWebBusy, setWaWebBusy] = useState(false);
 
+  // Firebase Firestore Hybrid Sync
+  const [fbStatus, setFbStatus] = useState(null);
+  const [fbSyncing, setFbSyncing] = useState(false);
+  const [fbMessage, setFbMessage] = useState('');
+
+  const loadFirebaseStatus = async () => {
+    try {
+      const s = await api.getFirebaseStatus();
+      setFbStatus(s);
+    } catch {
+      // Ignore if non-admin or unavailable
+    }
+  };
+
+  const handleSyncFirebase = async () => {
+    setFbSyncing(true);
+    setFbMessage('');
+    try {
+      const res = await api.syncFirebase();
+      setFbMessage(`✓ Synced ${res.totalDocs} documents to Firestore (${res.projectId}).`);
+      await loadFirebaseStatus();
+    } catch (err) {
+      setFbMessage(`✗ ${err.message}`);
+    } finally {
+      setFbSyncing(false);
+    }
+  };
+
   const loadWaWebStatus = async () => {
     try {
       const s = await api.getWaWebStatus();
@@ -109,6 +138,7 @@ export default function SettingsModule({ onDataChanged }) {
   useEffect(() => {
     loadSettings();
     loadWaWebStatus();
+    loadFirebaseStatus();
   }, []);
 
   useEffect(() => {
@@ -916,6 +946,67 @@ export default function SettingsModule({ onDataChanged }) {
                 </div>
               )}
             </div>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Database className="h-5 w-5 text-amber-600" aria-hidden="true" />
+                <h2 className="font-display text-base font-bold text-slate-900">Firebase Firestore Sync</h2>
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  fbStatus?.configured
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {fbStatus?.configured ? 'Connected' : 'Not Configured'}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              Hybrid cloud backup &amp; real-time mirror of admissions, students, fees, notices, and homework.
+            </p>
+
+            {fbStatus?.configured ? (
+              <div className="mt-3 space-y-2 text-xs text-slate-700">
+                <p>
+                  Project ID: <strong className="font-mono">{fbStatus.projectId}</strong>
+                </p>
+                {fbStatus.lastSyncAt && (
+                  <p className="text-[11px] text-slate-500">
+                    Last sync: {new Date(fbStatus.lastSyncAt).toLocaleString()}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">
+                {fbStatus?.initError ||
+                  'Add FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY (or FIREBASE_SERVICE_ACCOUNT_JSON) in server/.env to enable Firestore sync.'}
+              </p>
+            )}
+
+            <button
+              type="button"
+              disabled={fbSyncing || !fbStatus?.configured}
+              onClick={handleSyncFirebase}
+              className="mt-4 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${fbSyncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>{fbSyncing ? 'Syncing to Firestore...' : 'Sync All Data to Firestore'}</span>
+            </button>
+
+            {fbMessage && (
+              <p
+                className={`mt-2.5 rounded-lg p-2 text-xs font-medium ${
+                  fbMessage.startsWith('✓')
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'bg-red-50 text-red-800'
+                }`}
+              >
+                {fbMessage}
+              </p>
+            )}
           </section>
         </div>
       </form>

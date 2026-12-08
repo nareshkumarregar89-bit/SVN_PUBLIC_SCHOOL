@@ -9,6 +9,11 @@ import {
   makeWASocket,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
+import {
+  clearWaSessionInFirestore,
+  restoreWaSessionFromFirestore,
+  saveWaSessionToFirestore,
+} from './firebase.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.DATA_DIR
@@ -41,6 +46,14 @@ let startingPromise = null;
 let manualStop = false;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
+let backupTimer = null;
+
+function scheduleWaSessionBackup() {
+  if (backupTimer) clearTimeout(backupTimer);
+  backupTimer = setTimeout(() => {
+    void saveWaSessionToFirestore(sessionDir);
+  }, 2000);
+}
 
 function formatJidPhone(jid) {
   const digits = String(jid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
@@ -94,6 +107,7 @@ export async function disconnectWaWebSession({ clearAuth = true } = {}) {
   }
   if (clearAuth) {
     clearSessionDir();
+    void clearWaSessionInFirestore();
   }
   state.status = 'disconnected';
   state.qrDataUrl = '';
@@ -125,6 +139,9 @@ export async function startWaWebSession({ resetAuth = false } = {}) {
     }
     if (resetAuth) {
       clearSessionDir();
+      void clearWaSessionInFirestore();
+    } else if (!hasSavedWaSession()) {
+      await restoreWaSessionFromFirestore(sessionDir);
     }
 
     fs.mkdirSync(sessionDir, { recursive: true });
@@ -152,7 +169,10 @@ export async function startWaWebSession({ resetAuth = false } = {}) {
     });
 
     activeSocket = sock;
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', async () => {
+      await saveCreds();
+      scheduleWaSessionBackup();
+    });
 
     sock.ev.on('connection.update', async (update) => {
       // Ignore stale socket events if replaced
@@ -179,6 +199,7 @@ export async function startWaWebSession({ resetAuth = false } = {}) {
         state.connectedPhone = formatJidPhone(sock.user?.id);
         state.connectedName = sock.user?.name || 'Linked WhatsApp';
         state.lastConnectedAt = new Date().toISOString();
+        void saveWaSessionToFirestore(sessionDir);
       }
 
       if (connection === 'close') {
@@ -191,6 +212,7 @@ export async function startWaWebSession({ resetAuth = false } = {}) {
         if (manualStop || loggedOut) {
           if (loggedOut) {
             clearSessionDir();
+            void clearWaSessionInFirestore();
             state.lastError = 'WhatsApp Web session was logged out from your phone. Scan QR again to reconnect.';
           } else {
             state.lastError = '';
@@ -285,8 +307,12 @@ export async function sendWaWebText(e164Digits, messageText) {
   return sendWaWebContent(e164Digits, { text: messageText });
 }
 
-export function autoResumeWaWebIfConfigured(whatsappMode) {
-  if (whatsappMode === 'wa_web' && hasSavedWaSession()) {
+export async function autoResumeWaWebIfConfigured(whatsappMode) {
+  if (whatsappMode !== 'wa_web') return;
+  if (!hasSavedWaSession()) {
+    await restoreWaSessionFromFirestore(sessionDir);
+  }
+  if (hasSavedWaSession()) {
     startWaWebSession().catch((err) => {
       state.status = 'error';
       state.lastError = err.message;

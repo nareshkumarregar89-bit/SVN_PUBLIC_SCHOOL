@@ -3,12 +3,19 @@ import { buildUpiLink, sendAutomatedWhatsApp } from './whatsapp.js';
 
 function getLocalTodayAndHHMM() {
   const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const hh = String(now.getHours()).padStart(2, '0');
-  const min = String(now.getMinutes()).padStart(2, '0');
-  return { today: `${yyyy}-${mm}-${dd}`, hhmm: `${hh}:${min}` };
+  const tz = process.env.SCHOOL_TIMEZONE || 'Asia/Kolkata';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const get = (type) => parts.find((p) => p.type === type)?.value || '00';
+  const hh = get('hour') === '24' ? '00' : get('hour');
+  return { today: `${get('year')}-${get('month')}-${get('day')}`, hhmm: `${hh}:${get('minute')}` };
 }
 
 /**
@@ -16,17 +23,17 @@ function getLocalTodayAndHHMM() {
  * skipping holidays when configured, and dispatches WhatsApp UPI reminders.
  */
 export async function runScheduledFeeReminders({ force = false, ignoreCooldown = false } = {}) {
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const { today } = getLocalTodayAndHHMM();
 
   if (!force && !settings.auto_fee_reminder_enabled) {
     return { skipped: true, reason: 'Scheduler disabled in settings.', sentCount: 0, skippedCooldownCount: 0 };
   }
 
-  const holidayInfo = checkHoliday(today);
+  const holidayInfo = await checkHoliday(today);
   if (settings.skip_reminders_on_holiday && holidayInfo.isHoliday && !force) {
     const summary = `${today}: Skipped (${holidayInfo.reason})`;
-    db.prepare(
+    await db.prepare(
       'UPDATE school_settings SET last_fee_scheduler_date = ?, last_fee_scheduler_summary = ? WHERE id = 1'
     ).run(today, summary);
     return {
@@ -42,7 +49,7 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
   const daysBefore = Number(settings.fee_reminder_days_before ?? 3);
   const repeatDays = Math.max(1, Number(settings.fee_reminder_repeat_days ?? 5));
 
-  const pendingInvoices = db
+  const pendingInvoices = await db
     .prepare(
       `SELECT f.*, s.roll_no, s.student_name, s.class_name, s.section, s.parent_name, s.parent_whatsapp
        FROM fee_invoices f
@@ -77,7 +84,7 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
       }
     }
 
-    const upiLink = buildUpiLink({
+    const upiLink = await buildUpiLink({
       amount: inv.amount,
       studentName: inv.student_name,
       billingMonth: inv.billing_month,
@@ -91,7 +98,7 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
           ? 'Due TODAY'
           : `Due in ${daysUntilDue} day(s) (${inv.due_date})`;
 
-    db.prepare('UPDATE fee_invoices SET reminder_count = reminder_count + 1, last_reminded_at = ? WHERE id = ?').run(
+    await db.prepare('UPDATE fee_invoices SET reminder_count = reminder_count + 1, last_reminded_at = ? WHERE id = ?').run(
       new Date().toISOString(),
       inv.id
     );
@@ -118,7 +125,7 @@ export async function runScheduledFeeReminders({ force = false, ignoreCooldown =
   }
 
   const summary = `${today}: Sent ${logs.length} reminder(s), ${skippedCooldownCount} in cooldown, ${skippedNotDueYet} not yet due`;
-  db.prepare(
+  await db.prepare(
     'UPDATE school_settings SET last_fee_scheduler_date = ?, last_fee_scheduler_summary = ? WHERE id = 1'
   ).run(today, summary);
 
@@ -143,8 +150,8 @@ export function startDailyFeeScheduler() {
 
   const tick = async () => {
     try {
-      pruneExpiredAuthRecords();
-      const settings = getSchoolSettings();
+      await pruneExpiredAuthRecords();
+      const settings = await getSchoolSettings();
       if (!settings?.auto_fee_reminder_enabled) return;
 
       const { today, hhmm } = getLocalTodayAndHHMM();
@@ -161,5 +168,9 @@ export function startDailyFeeScheduler() {
   };
 
   schedulerTimer = setInterval(tick, 60_000);
+  // Also run once 15s after boot (after WA Web auto-resumes) so no admin login is needed
+  setTimeout(() => {
+    void tick();
+  }, 15_000);
   return schedulerTimer;
 }

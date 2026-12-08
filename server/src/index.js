@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import crypto from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
@@ -6,6 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const __indexDir = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config();
+dotenv.config({ path: path.resolve(__indexDir, '../.env') });
 import QRCode from 'qrcode';
 import {
   db,
@@ -50,8 +54,16 @@ import {
   parseCookies,
 } from './auth.js';
 import { hashPassword, verifyPassword, phoneLast10 } from './password.js';
+import {
+  getFirebaseStatus,
+  restoreFromFirestoreIfEmpty,
+  syncAllToFirestore,
+  syncRecordToFirestore,
+  deleteRecordFromFirestore,
+} from './firebase.js';
 
-initDatabase();
+await initDatabase();
+await restoreFromFirestoreIfEmpty();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -223,7 +235,7 @@ function buildPublicConfig() {
 }
 
 // Health & Mode Check (WhatsApp connection details restricted to authenticated staff)
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   const settings = getSchoolSettings();
   const isStaff = req.auth?.authenticated && (req.auth.role === 'admin' || req.auth.role === 'teacher');
   if (!isStaff) {
@@ -253,7 +265,7 @@ app.get('/api/health', (req, res) => {
 // ============================
 // CRM AUTHENTICATION & PORTAL BOOTSTRAP
 // ============================
-app.get('/api/auth/me', (req, res) => {
+app.get('/api/auth/me', async (req, res) => {
   const publicConfig = buildPublicConfig();
   if (!req.auth?.authenticated) {
     return res.json({
@@ -275,7 +287,7 @@ app.get('/api/auth/me', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', loginIpLimiter, loginAccountLimiter, (req, res) => {
+app.post('/api/auth/login', loginIpLimiter, loginAccountLimiter, async (req, res) => {
   const { role = 'admin', identifier = '', secret = '' } = req.body || {};
   const cleanId = String(identifier).trim();
   const cleanSecret = String(secret).trim();
@@ -286,7 +298,7 @@ app.post('/api/auth/login', loginIpLimiter, loginAccountLimiter, (req, res) => {
 
   if (role === 'admin' || role === 'teacher') {
     const idDigits = phoneLast10(cleanId);
-    const allRoleUsers = db.prepare('SELECT * FROM users WHERE role = ?').all(role);
+    const allRoleUsers = await db.prepare('SELECT * FROM users WHERE role = ?').all(role);
     const matched = allRoleUsers.find(
       (u) =>
         u.username.toLowerCase() === cleanId.toLowerCase() ||
@@ -326,7 +338,7 @@ app.post('/api/auth/login', loginIpLimiter, loginAccountLimiter, (req, res) => {
 
   if (role === 'parent') {
     const parentPerms = getRolePermissions('parent');
-    const allStudents = db.prepare('SELECT * FROM students ORDER BY class_name ASC, CAST(roll_no AS INTEGER) ASC').all();
+    const allStudents = await db.prepare('SELECT * FROM students ORDER BY class_name ASC, CAST(roll_no AS INTEGER) ASC').all();
     const byUsername = allStudents.filter(
       (s) => s.parent_username && s.parent_username.trim().toLowerCase() === cleanId.toLowerCase()
     );
@@ -437,7 +449,7 @@ app.post('/api/auth/parent-forgot-password/request', otpRequestLimiter, async (r
     });
   }
 
-  const latestReset = db
+  const latestReset = await db
     .prepare('SELECT created_at FROM parent_password_resets WHERE phone_last10 = ? ORDER BY id DESC LIMIT 1')
     .get(phone10);
   if (latestReset && Date.now() - new Date(latestReset.created_at).getTime() < 60_000) {
@@ -446,7 +458,7 @@ app.post('/api/auth/parent-forgot-password/request', otpRequestLimiter, async (r
     });
   }
 
-  const recentCount = db
+  const recentCount = await db
     .prepare('SELECT COUNT(*) AS cnt FROM parent_password_resets WHERE phone_last10 = ? AND created_at > ?')
     .get(phone10, new Date(Date.now() - 15 * 60 * 1000).toISOString()).cnt;
   if (recentCount >= 3) {
@@ -459,8 +471,8 @@ app.post('/api/auth/parent-forgot-password/request', otpRequestLimiter, async (r
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
 
-  db.prepare('UPDATE parent_password_resets SET used = 1 WHERE phone_last10 = ? AND used = 0').run(phone10);
-  db.prepare(
+  await db.prepare('UPDATE parent_password_resets SET used = 1 WHERE phone_last10 = ? AND used = 0').run(phone10);
+  await db.prepare(
     `INSERT INTO parent_password_resets (phone_last10, otp_hash, expires_at, attempts, used, created_at)
      VALUES (?, ?, ?, 0, 0, ?)`
   ).run(phone10, hashPassword(otp), expiresAt, now.toISOString());
@@ -506,7 +518,7 @@ app.post('/api/auth/parent-forgot-password/reset', otpResetLimiter, async (req, 
     return res.status(400).json({ error: 'Invalid or expired OTP.' });
   }
 
-  const resetRow = db
+  const resetRow = await db
     .prepare(
       `SELECT * FROM parent_password_resets
        WHERE phone_last10 = ? AND used = 0
@@ -518,20 +530,20 @@ app.post('/api/auth/parent-forgot-password/reset', otpResetLimiter, async (req, 
     return res.status(400).json({ error: 'No active OTP found. Please request a new OTP.' });
   }
   if (new Date(resetRow.expires_at) < new Date()) {
-    db.prepare('UPDATE parent_password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
+    await db.prepare('UPDATE parent_password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
     return res.status(400).json({ error: 'This OTP has expired. Please request a new OTP.' });
   }
   if (resetRow.attempts >= 5) {
-    db.prepare('UPDATE parent_password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
+    await db.prepare('UPDATE parent_password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
     return res.status(400).json({ error: 'Too many incorrect OTP attempts. Please request a new OTP.' });
   }
 
   if (!verifyPassword(cleanOtp, resetRow.otp_hash)) {
-    db.prepare('UPDATE parent_password_resets SET attempts = attempts + 1 WHERE id = ?').run(resetRow.id);
+    await db.prepare('UPDATE parent_password_resets SET attempts = attempts + 1 WHERE id = ?').run(resetRow.id);
     return res.status(400).json({ error: 'Invalid OTP. Please check the 6-digit code and try again.' });
   }
 
-  db.prepare('UPDATE parent_password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
+  await db.prepare('UPDATE parent_password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
 
   const newHash = hashPassword(cleanPassword);
   const updateStmt = db.prepare(
@@ -568,7 +580,7 @@ app.post('/api/auth/parent-forgot-password/reset', otpResetLimiter, async (req, 
   });
 });
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', async (req, res) => {
   if (req.auth?.token) {
     deleteSession(req.auth.token);
   }
@@ -576,36 +588,36 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/auth/change-password', requireRole('admin', 'teacher'), (req, res) => {
+app.post('/api/auth/change-password', requireRole('admin', 'teacher'), async (req, res) => {
   const { currentPassword = '', newPassword = '' } = req.body || {};
   if (String(newPassword).trim().length < 6) {
     return res.status(400).json({ error: 'New password must be at least 6 characters.' });
   }
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.auth.user.id);
+  const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.auth.user.id);
   if (!user || !verifyPassword(currentPassword, user.password_hash)) {
     return res.status(400).json({ error: 'Current password is incorrect.' });
   }
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword.trim()), user.id);
+  await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword.trim()), user.id);
   invalidateUserSessions(user.id, req.auth.token);
   res.json({ ok: true });
 });
 
 // Public non-sensitive portal data
-app.get('/api/public/portal', (_req, res) => {
+app.get('/api/public/portal', async (_req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const publicConfig = buildPublicConfig();
   const notices = publicConfig.showNoticesPublic
-    ? db.prepare("SELECT * FROM notices WHERE audience = 'All Parents' ORDER BY id DESC LIMIT 10").all()
+    ? await db.prepare("SELECT * FROM notices WHERE audience = 'All Parents' ORDER BY id DESC LIMIT 10").all()
     : [];
   const holidays = publicConfig.showHolidaysPublic
-    ? db.prepare('SELECT * FROM holidays ORDER BY date ASC').all()
+    ? await db.prepare('SELECT * FROM holidays ORDER BY date ASC').all()
     : [];
-  const feeStructures = db.prepare('SELECT * FROM fee_structures ORDER BY id ASC').all();
-  const galleryItems = db.prepare('SELECT * FROM gallery_items ORDER BY id DESC LIMIT 12').all();
-  const teachersShowcase = db
+  const feeStructures = await db.prepare('SELECT * FROM fee_structures ORDER BY id ASC').all();
+  const galleryItems = await db.prepare('SELECT * FROM gallery_items ORDER BY id DESC LIMIT 12').all();
+  const teachersShowcase = await db
     .prepare("SELECT id, full_name, subject, assigned_classes FROM users WHERE role = 'teacher' AND is_active = 1 ORDER BY id ASC")
     .all();
-  const transportRoutes = db
+  const transportRoutes = await db
     .prepare('SELECT id, route_name, stops_text, monthly_fee FROM transport_routes ORDER BY id ASC')
     .all();
 
@@ -624,8 +636,8 @@ app.get('/api/public/portal', (_req, res) => {
 // ============================
 // CRM ADMIN: USERS & PERMISSIONS MATRIX
 // ============================
-app.get('/api/crm/users', requireRole('admin'), (_req, res) => {
-  const rows = db
+app.get('/api/crm/users', requireRole('admin'), async (_req, res) => {
+  const rows = await db
     .prepare(
       `SELECT id, username, full_name, role, phone, assigned_classes, subject, is_active, created_at
        FROM users ORDER BY role ASC, id ASC`
@@ -634,7 +646,7 @@ app.get('/api/crm/users', requireRole('admin'), (_req, res) => {
   res.json(rows);
 });
 
-app.post('/api/crm/users', requireRole('admin'), (req, res) => {
+app.post('/api/crm/users', requireRole('admin'), async (req, res) => {
   const {
     username,
     fullName,
@@ -656,13 +668,13 @@ app.post('/api/crm/users', requireRole('admin'), (req, res) => {
     return res.status(400).json({ error: 'Password must be at least 6 characters.' });
   }
 
-  const dup = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(username.trim());
+  const dup = await db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(username.trim());
   if (dup) {
     return res.status(409).json({ error: `Username "${username.trim()}" already exists.` });
   }
 
   const nowIso = new Date().toISOString();
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO users (username, full_name, role, phone, assigned_classes, subject, password_hash, is_active, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -679,7 +691,7 @@ app.post('/api/crm/users', requireRole('admin'), (req, res) => {
       nowIso
     );
 
-  const created = db
+  const created = await db
     .prepare(
       'SELECT id, username, full_name, role, phone, assigned_classes, subject, is_active, created_at FROM users WHERE id = ?'
     )
@@ -687,8 +699,8 @@ app.post('/api/crm/users', requireRole('admin'), (req, res) => {
   res.status(201).json(created);
 });
 
-app.put('/api/crm/users/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+app.put('/api/crm/users/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'User not found.' });
 
   const { fullName, phone, assignedClasses, subject, isActive, password, role } = req.body || {};
@@ -696,7 +708,7 @@ app.put('/api/crm/users/:id', requireRole('admin'), (req, res) => {
 
   // Prevent deactivating last active admin
   if (existing.role === 'admin' && isActive === false) {
-    const activeAdmins = db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND is_active = 1").get().cnt;
+    const activeAdmins = await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND is_active = 1").get().cnt;
     if (activeAdmins <= 1) {
       return res.status(400).json({ error: 'At least one active Admin account must remain.' });
     }
@@ -708,7 +720,7 @@ app.put('/api/crm/users/:id', requireRole('admin'), (req, res) => {
   }
   const nextHash = cleanNewPw ? hashPassword(cleanNewPw) : existing.password_hash;
 
-  db.prepare(
+  await db.prepare(
     `UPDATE users
      SET full_name = ?, role = ?, phone = ?, assigned_classes = ?, subject = ?, is_active = ?, password_hash = ?
      WHERE id = ?`
@@ -727,7 +739,7 @@ app.put('/api/crm/users/:id', requireRole('admin'), (req, res) => {
     invalidateUserSessions(existing.id, cleanNewPw && existing.id === req.auth.user.id ? req.auth.token : '');
   }
 
-  const updated = db
+  const updated = await db
     .prepare(
       'SELECT id, username, full_name, role, phone, assigned_classes, subject, is_active, created_at FROM users WHERE id = ?'
     )
@@ -735,31 +747,31 @@ app.put('/api/crm/users/:id', requireRole('admin'), (req, res) => {
   res.json(updated);
 });
 
-app.delete('/api/crm/users/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+app.delete('/api/crm/users/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'User not found.' });
   if (existing.id === req.auth.user.id) {
     return res.status(400).json({ error: 'You cannot delete your own logged-in Admin account.' });
   }
   if (existing.role === 'admin') {
-    const adminCount = db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'").get().cnt;
+    const adminCount = await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'").get().cnt;
     if (adminCount <= 1) {
       return res.status(400).json({ error: 'Cannot delete the last Admin account.' });
     }
   }
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existing.id);
-  db.prepare('DELETE FROM users WHERE id = ?').run(existing.id);
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existing.id);
+  await db.prepare('DELETE FROM users WHERE id = ?').run(existing.id);
   res.json({ ok: true });
 });
 
-app.get('/api/crm/permissions', requireRole('admin'), (_req, res) => {
+app.get('/api/crm/permissions', requireRole('admin'), async (_req, res) => {
   res.json({
     teacher: getRolePermissions('teacher'),
     parent: getRolePermissions('parent'),
   });
 });
 
-app.put('/api/crm/permissions/:role', requireRole('admin'), (req, res) => {
+app.put('/api/crm/permissions/:role', requireRole('admin'), async (req, res) => {
   const { role } = req.params;
   if (role !== 'teacher' && role !== 'parent') {
     return res.status(400).json({ error: 'Role must be teacher or parent.' });
@@ -855,15 +867,16 @@ app.put('/api/settings', requireRole('admin'), async (req, res) => {
   }
 
   if (clearWhatsappToken) {
-    db.prepare("UPDATE school_settings SET whatsapp_token = '' WHERE id = 1").run();
+    await db.prepare("UPDATE school_settings SET whatsapp_token = '' WHERE id = 1").run();
   }
   if (clearWhatsappWebhookSecret) {
-    db.prepare("UPDATE school_settings SET whatsapp_webhook_secret = '' WHERE id = 1").run();
+    await db.prepare("UPDATE school_settings SET whatsapp_webhook_secret = '' WHERE id = 1").run();
   }
 
-  const updated = updateSchoolSettings(req.body || {});
+  const updated = await updateSchoolSettings(req.body || {});
+  void syncRecordToFirestore('school_settings', 1, updated);
 
-  const sampleUpiLink = buildUpiLink({
+  const sampleUpiLink = await buildUpiLink({
     amount: 2500,
     studentName: 'Sample Student',
     billingMonth: 'Tuition Fee',
@@ -903,6 +916,18 @@ app.put('/api/settings', requireRole('admin'), async (req, res) => {
   });
 });
 
+app.get('/api/firebase/status', requireRole('admin'), (_req, res) => {
+  res.json(getFirebaseStatus());
+});
+
+app.post('/api/firebase/sync', requireRole('admin'), async (_req, res) => {
+  const result = await syncAllToFirestore();
+  if (!result.ok) {
+    return res.status(400).json(result);
+  }
+  res.json(result);
+});
+
 app.post('/api/settings/test-whatsapp', requireRole('admin'), async (req, res) => {
   const { phone, recipientName = 'Parent Test', useHelloWorld = false } = req.body || {};
   if (!phone || String(phone).replace(/\D/g, '').length < 10) {
@@ -928,10 +953,10 @@ app.post('/api/settings/test-whatsapp', requireRole('admin'), async (req, res) =
 });
 
 // Role-Aware Overview Stats
-app.get('/api/overview', (req, res) => {
+app.get('/api/overview', async (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const todayHoliday = checkHoliday(today);
-  const noticesCount = db.prepare('SELECT COUNT(*) AS cnt FROM notices').get().cnt;
+  const noticesCount = await db.prepare('SELECT COUNT(*) AS cnt FROM notices').get().cnt;
 
   if (!req.auth?.authenticated) {
     return res.json({
@@ -945,14 +970,14 @@ app.get('/api/overview', (req, res) => {
     const childIds = req.auth.childIds || [];
     const placeholders = childIds.map(() => '?').join(',');
     const pendingFees = childIds.length
-      ? db
+      ? await db
           .prepare(
             `SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM fee_invoices WHERE status = 'pending' AND student_id IN (${placeholders})`
           )
           .get(...childIds)
       : { cnt: 0, total: 0 };
     const absentCount = childIds.length
-      ? db
+      ? await db
           .prepare(
             `SELECT COUNT(*) AS cnt FROM attendance WHERE status = 'A' AND student_id IN (${placeholders})`
           )
@@ -970,12 +995,12 @@ app.get('/api/overview', (req, res) => {
   }
 
   if (req.auth.role === 'teacher') {
-    const allStudents = db.prepare('SELECT * FROM students').all();
+    const allStudents = await db.prepare('SELECT * FROM students').all();
     const scopedStudents = allStudents.filter((st) => teacherCanAccessClass(req.auth, st.class_name));
     const scopedIds = scopedStudents.map((s) => s.id);
     const placeholders = scopedIds.map(() => '?').join(',');
     const absentToday = scopedIds.length
-      ? db
+      ? await db
           .prepare(
             `SELECT COUNT(*) AS cnt FROM attendance WHERE date = ? AND status = 'A' AND student_id IN (${placeholders})`
           )
@@ -985,7 +1010,7 @@ app.get('/api/overview', (req, res) => {
     let pendingFeesCount = 0;
     let pendingFeesAmount = 0;
     if (req.auth.permissions?.viewFees && scopedIds.length) {
-      const pf = db
+      const pf = await db
         .prepare(
           `SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM fee_invoices WHERE status = 'pending' AND student_id IN (${placeholders})`
         )
@@ -1006,19 +1031,19 @@ app.get('/api/overview', (req, res) => {
   }
 
   // Admin full overview
-  const totalStudents = db.prepare('SELECT COUNT(*) AS cnt FROM students').get().cnt;
-  const totalTeachers = db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'teacher' AND is_active = 1").get().cnt;
-  const totalAdmissions = db.prepare('SELECT COUNT(*) AS cnt FROM admissions').get().cnt;
-  const pendingFees = db
+  const totalStudents = await db.prepare('SELECT COUNT(*) AS cnt FROM students').get().cnt;
+  const totalTeachers = await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'teacher' AND is_active = 1").get().cnt;
+  const totalAdmissions = await db.prepare('SELECT COUNT(*) AS cnt FROM admissions').get().cnt;
+  const pendingFees = await db
     .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM fee_invoices WHERE status = 'pending'")
     .get();
-  const paidFees = db
+  const paidFees = await db
     .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM fee_invoices WHERE status = 'paid'")
     .get();
-  const absentToday = db
+  const absentToday = await db
     .prepare("SELECT COUNT(*) AS cnt FROM attendance WHERE date = ? AND status = 'A'")
     .get(today).cnt;
-  const whatsappCount = db.prepare('SELECT COUNT(*) AS cnt FROM whatsapp_logs').get().cnt;
+  const whatsappCount = await db.prepare('SELECT COUNT(*) AS cnt FROM whatsapp_logs').get().cnt;
 
   res.json({
     role: 'admin',
@@ -1039,7 +1064,7 @@ app.get('/api/overview', (req, res) => {
 // ============================
 // HOLIDAY CALENDAR & SUNDAY GUARD
 // ============================
-app.get('/api/holidays', (req, res) => {
+app.get('/api/holidays', async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.viewHolidays) {
     return res.status(403).json({ error: 'Holiday Calendar is hidden for Teachers by Admin.' });
   }
@@ -1051,9 +1076,9 @@ app.get('/api/holidays', (req, res) => {
   const settings = getSchoolSettings();
   let rows;
   if (month && /^\d{4}-\d{2}$/.test(month)) {
-    rows = db.prepare('SELECT * FROM holidays WHERE date LIKE ? ORDER BY date ASC').all(`${month}%`);
+    rows = await db.prepare('SELECT * FROM holidays WHERE date LIKE ? ORDER BY date ASC').all(`${month}%`);
   } else {
-    rows = db.prepare('SELECT * FROM holidays ORDER BY date ASC').all();
+    rows = await db.prepare('SELECT * FROM holidays ORDER BY date ASC').all();
   }
   res.json({
     sundayHolidayEnabled: settings?.sunday_holiday_enabled !== 0,
@@ -1061,17 +1086,17 @@ app.get('/api/holidays', (req, res) => {
   });
 });
 
-app.get('/api/holidays/check', (req, res) => {
+app.get('/api/holidays/check', async (req, res) => {
   const date = req.query.date || new Date().toISOString().slice(0, 10);
   res.json({ date, ...checkHoliday(date) });
 });
 
-app.patch('/api/holidays/sunday-rule', requireAuth, (req, res) => {
+app.patch('/api/holidays/sunday-rule', requireAuth, async (req, res) => {
   if (req.auth.role !== 'admin' && !(req.auth.role === 'teacher' && req.auth.permissions?.manageHolidays)) {
     return res.status(403).json({ error: 'Only Admin or authorized Teachers can change holiday rules.' });
   }
   const enabled = req.body?.enabled ? 1 : 0;
-  db.prepare('UPDATE school_settings SET sunday_holiday_enabled = ?, updated_at = ? WHERE id = 1').run(
+  await db.prepare('UPDATE school_settings SET sunday_holiday_enabled = ?, updated_at = ? WHERE id = 1').run(
     enabled,
     new Date().toISOString()
   );
@@ -1119,9 +1144,9 @@ app.post('/api/holidays', requireAuth, async (req, res) => {
     const settings = getSchoolSettings();
     const schoolName = settings?.school_name || 'SVN Public School';
     const rangeLabel = savedDates.length > 1 ? `${savedDates[0]} to ${savedDates[savedDates.length - 1]}` : savedDates[0];
-    const students = db.prepare('SELECT * FROM students').all();
+    const students = await db.prepare('SELECT * FROM students').all();
 
-    db.prepare(
+    await db.prepare(
       `INSERT INTO notices (title, body, audience, channel, recipients_count, created_at)
        VALUES (?, ?, 'All Parents', 'WhatsApp + Portal', ?, ?)`
     ).run(
@@ -1159,22 +1184,22 @@ app.post('/api/holidays', requireAuth, async (req, res) => {
   res.status(201).json({ savedCount: savedDates.length, savedDates, broadcastCount });
 });
 
-app.delete('/api/holidays/:id', requireAuth, (req, res) => {
+app.delete('/api/holidays/:id', requireAuth, async (req, res) => {
   if (req.auth.role !== 'admin' && !(req.auth.role === 'teacher' && req.auth.permissions?.manageHolidays)) {
     return res.status(403).json({ error: 'Only Admin or authorized Teachers can delete holidays.' });
   }
-  const existing = db.prepare('SELECT * FROM holidays WHERE id = ?').get(req.params.id);
+  const existing = await db.prepare('SELECT * FROM holidays WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Holiday not found.' });
-  db.prepare('DELETE FROM holidays WHERE id = ?').run(existing.id);
+  await db.prepare('DELETE FROM holidays WHERE id = ?').run(existing.id);
   res.json({ ok: true });
 });
 
 // ============================
 // 01. ADMISSIONS AUTOMATION (CRM)
 // ============================
-app.get('/api/admissions', requireAuth, (req, res) => {
+app.get('/api/admissions', requireAuth, async (req, res) => {
   if (req.auth.role === 'admin' || (req.auth.role === 'teacher' && req.auth.permissions?.viewAdmissions)) {
-    const rows = db.prepare('SELECT * FROM admissions ORDER BY id DESC').all();
+    const rows = await db.prepare('SELECT * FROM admissions ORDER BY id DESC').all();
     return res.json(rows);
   }
   return res.status(403).json({ error: 'Only Admin or authorized staff can view admission applications.' });
@@ -1197,7 +1222,7 @@ app.post('/api/admissions', admissionLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Please enter a valid 10-digit WhatsApp mobile number.' });
   }
 
-  const latest = db.prepare('SELECT application_no FROM admissions ORDER BY id DESC LIMIT 1').get();
+  const latest = await db.prepare('SELECT application_no FROM admissions ORDER BY id DESC LIMIT 1').get();
   let nextNum = 147;
   if (latest?.application_no) {
     const match = latest.application_no.match(/(\d+)$/);
@@ -1207,7 +1232,7 @@ app.post('/api/admissions', admissionLimiter, async (req, res) => {
   const createdAt = new Date().toISOString();
   const normalizedPhone = normalizePhone(parentWhatsapp);
 
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO admissions (application_no, student_name, class_name, parent_name, parent_whatsapp, dob, previous_school, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'Submitted', ?)`
@@ -1223,7 +1248,8 @@ app.post('/api/admissions', admissionLimiter, async (req, res) => {
       createdAt
     );
 
-  const admission = db.prepare('SELECT * FROM admissions WHERE id = ?').get(info.lastInsertRowid);
+  const admission = await db.prepare('SELECT * FROM admissions WHERE id = ?').get(info.lastInsertRowid);
+  void syncRecordToFirestore('admissions', admission.id, admission);
 
   const settings = getSchoolSettings();
   const waLog = await sendAutomatedWhatsApp({
@@ -1241,12 +1267,12 @@ app.post('/api/admissions', admissionLimiter, async (req, res) => {
   res.status(201).json({ admission, whatsappLog: waLog });
 });
 
-app.put('/api/admissions/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM admissions WHERE id = ?').get(req.params.id);
+app.put('/api/admissions/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM admissions WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Admission record not found.' });
 
   const { studentName, className, parentName, parentWhatsapp, dob, previousSchool, status } = req.body || {};
-  db.prepare(
+  await db.prepare(
     `UPDATE admissions
      SET student_name = ?, class_name = ?, parent_name = ?, parent_whatsapp = ?, dob = ?, previous_school = ?, status = ?
      WHERE id = ?`
@@ -1260,7 +1286,9 @@ app.put('/api/admissions/:id', requireRole('admin'), (req, res) => {
     status || existing.status,
     existing.id
   );
-  res.json(db.prepare('SELECT * FROM admissions WHERE id = ?').get(existing.id));
+  const updatedAdmission = await db.prepare('SELECT * FROM admissions WHERE id = ?').get(existing.id);
+  void syncRecordToFirestore('admissions', existing.id, updatedAdmission);
+  res.json(updatedAdmission);
 });
 
 app.patch('/api/admissions/:id/status', requireRole('admin'), async (req, res) => {
@@ -1271,11 +1299,12 @@ app.patch('/api/admissions/:id/status', requireRole('admin'), async (req, res) =
     return res.status(400).json({ error: 'Invalid admission status.' });
   }
 
-  const existing = db.prepare('SELECT * FROM admissions WHERE id = ?').get(id);
+  const existing = await db.prepare('SELECT * FROM admissions WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Admission record not found.' });
 
-  db.prepare('UPDATE admissions SET status = ? WHERE id = ?').run(status, id);
-  const updated = db.prepare('SELECT * FROM admissions WHERE id = ?').get(id);
+  await db.prepare('UPDATE admissions SET status = ? WHERE id = ?').run(status, id);
+  const updated = await db.prepare('SELECT * FROM admissions WHERE id = ?').get(id);
+  void syncRecordToFirestore('admissions', updated.id, updated);
 
   const waLog = await sendAutomatedWhatsApp({
     recipientName: existing.parent_name,
@@ -1289,23 +1318,23 @@ app.patch('/api/admissions/:id/status', requireRole('admin'), async (req, res) =
 });
 
 app.post('/api/admissions/:id/enroll', requireRole('admin'), async (req, res) => {
-  const existing = db.prepare('SELECT * FROM admissions WHERE id = ?').get(req.params.id);
+  const existing = await db.prepare('SELECT * FROM admissions WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Admission record not found.' });
 
   const monthlyFee = Math.max(0, Number(req.body?.monthlyFee || 2500));
   const section = req.body?.section?.trim() || 'A';
 
-  const maxRollRow = db.prepare('SELECT MAX(CAST(roll_no AS INTEGER)) AS max_roll FROM students').get();
+  const maxRollRow = await db.prepare('SELECT MAX(CAST(roll_no AS INTEGER)) AS max_roll FROM students').get();
   const rollNo = req.body?.rollNo?.trim() || String((maxRollRow?.max_roll || 1102) + 1);
 
-  const dup = db
+  const dup = await db
     .prepare('SELECT id FROM students WHERE roll_no = ? OR admission_no = ?')
     .get(rollNo, existing.application_no);
   if (dup) {
     return res.status(409).json({ error: `Student with Roll No ${rollNo} or Admission No ${existing.application_no} already exists.` });
   }
 
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO students (roll_no, admission_no, student_name, class_name, section, parent_name, parent_whatsapp, monthly_fee)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
@@ -1321,9 +1350,11 @@ app.post('/api/admissions/:id/enroll', requireRole('admin'), async (req, res) =>
       monthlyFee
     );
 
-  db.prepare("UPDATE admissions SET status = 'Enrolled' WHERE id = ?").run(existing.id);
+  await db.prepare("UPDATE admissions SET status = 'Enrolled' WHERE id = ?").run(existing.id);
 
-  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(info.lastInsertRowid);
+  const student = await db.prepare('SELECT * FROM students WHERE id = ?').get(info.lastInsertRowid);
+  void syncRecordToFirestore('admissions', existing.id, { ...existing, status: 'Enrolled' });
+  void syncRecordToFirestore('students', student.id, student);
   const waLog = await sendAutomatedWhatsApp({
     recipientName: student.parent_name,
     recipientPhone: student.parent_whatsapp,
@@ -1337,17 +1368,18 @@ app.post('/api/admissions/:id/enroll', requireRole('admin'), async (req, res) =>
   res.status(201).json({ student, whatsappLog: waLog });
 });
 
-app.delete('/api/admissions/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM admissions WHERE id = ?').get(req.params.id);
+app.delete('/api/admissions/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM admissions WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Admission record not found.' });
-  db.prepare('DELETE FROM admissions WHERE id = ?').run(existing.id);
+  await db.prepare('DELETE FROM admissions WHERE id = ?').run(existing.id);
+  void deleteRecordFromFirestore('admissions', existing.id);
   res.json({ ok: true });
 });
 
 // ============================
 // STUDENTS DIRECTORY & MANAGEMENT
 // ============================
-app.get('/api/students', requireAuth, (req, res) => {
+app.get('/api/students', requireAuth, async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.viewStudents) {
     return res.status(403).json({ error: 'Students directory is hidden for Teachers by Admin.' });
   }
@@ -1371,7 +1403,7 @@ app.get('/api/students', requireAuth, (req, res) => {
     params.push(term, term, term, term);
   }
   query += ' ORDER BY s.class_name ASC, CAST(s.roll_no AS INTEGER) ASC';
-  let rows = db.prepare(query).all(...params);
+  let rows = await db.prepare(query).all(...params);
 
   if (req.auth.role === 'teacher') {
     rows = rows.filter((r) => teacherCanAccessClass(req.auth, r.class_name));
@@ -1427,7 +1459,7 @@ app.post('/api/students', requireAuth, async (req, res) => {
     if (/\s/.test(cleanParentUsername)) {
       return res.status(400).json({ error: 'Parent Username cannot contain spaces.' });
     }
-    const dupUsername = db
+    const dupUsername = await db
       .prepare('SELECT id FROM students WHERE LOWER(parent_username) = LOWER(?)')
       .get(cleanParentUsername);
     if (dupUsername) {
@@ -1441,20 +1473,20 @@ app.post('/api/students', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Parent Password must be at least 6 characters.' });
   }
 
-  const maxRollRow = db.prepare('SELECT MAX(CAST(roll_no AS INTEGER)) AS max_roll FROM students').get();
+  const maxRollRow = await db.prepare('SELECT MAX(CAST(roll_no AS INTEGER)) AS max_roll FROM students').get();
   const finalRoll = rollNo?.trim() || String((maxRollRow?.max_roll || 1102) + 1);
-  const existingRoll = db.prepare('SELECT id FROM students WHERE roll_no = ?').get(finalRoll);
+  const existingRoll = await db.prepare('SELECT id FROM students WHERE roll_no = ?').get(finalRoll);
   if (existingRoll) {
     return res.status(409).json({ error: `Roll Number ${finalRoll} already exists.` });
   }
 
-  const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM students').get();
+  const countRow = await db.prepare('SELECT COUNT(*) AS cnt FROM students').get();
   const admissionNo = `SVN-${String(140 + countRow.cnt + 1).padStart(4, '0')}`;
   const normalizedPhone = normalizePhone(parentWhatsapp);
   const feeAmount = Math.max(0, Number(monthlyFee) || 2500);
   const passwordHash = cleanParentPassword ? hashPassword(cleanParentPassword) : '';
 
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO students (roll_no, admission_no, student_name, class_name, section, parent_name, parent_whatsapp, monthly_fee, parent_pin, parent_username, parent_password_hash)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -1473,17 +1505,17 @@ app.post('/api/students', requireAuth, async (req, res) => {
       passwordHash
     );
 
-  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(info.lastInsertRowid);
+  const student = await db.prepare('SELECT * FROM students WHERE id = ?').get(info.lastInsertRowid);
 
   let createdInvoice = null;
   if (createInitialFee && feeAmount > 0 && isAdminUser) {
-    const invInfo = db
+    const invInfo = await db
       .prepare(
         `INSERT INTO fee_invoices (student_id, billing_month, due_date, amount, status)
          VALUES (?, ?, ?, ?, 'pending')`
       )
       .run(student.id, billingMonth.trim() || 'December 2026', dueDate || '2026-12-10', feeAmount);
-    createdInvoice = db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(invInfo.lastInsertRowid);
+    createdInvoice = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(invInfo.lastInsertRowid);
   }
 
   let whatsappLog = null;
@@ -1510,7 +1542,7 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
     return res.status(403).json({ error: 'Only Admin or authorized Teachers can edit students.' });
   }
 
-  const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.id);
+  const existing = await db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Student not found.' });
 
   if (req.auth.role === 'teacher' && !teacherCanAccessClass(req.auth, existing.class_name)) {
@@ -1535,7 +1567,7 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
   const normalizedPhone = parentWhatsapp ? normalizePhone(parentWhatsapp) : existing.parent_whatsapp;
   const nextRoll = isAdminUser && rollNo?.trim() ? rollNo.trim() : existing.roll_no;
   if (nextRoll !== existing.roll_no) {
-    const dup = db.prepare('SELECT id FROM students WHERE roll_no = ? AND id != ?').get(nextRoll, existing.id);
+    const dup = await db.prepare('SELECT id FROM students WHERE roll_no = ? AND id != ?').get(nextRoll, existing.id);
     if (dup) return res.status(409).json({ error: `Roll Number ${nextRoll} already exists.` });
   }
 
@@ -1546,7 +1578,7 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
       if (/\s/.test(cleanU)) {
         return res.status(400).json({ error: 'Parent Username cannot contain spaces.' });
       }
-      const dupU = db
+      const dupU = await db
         .prepare('SELECT id FROM students WHERE LOWER(parent_username) = LOWER(?) AND id != ?')
         .get(cleanU, existing.id);
       if (dupU) {
@@ -1576,7 +1608,7 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
     });
   }
 
-  db.prepare(
+  await db.prepare(
     `UPDATE students
      SET roll_no = ?, student_name = ?, class_name = ?, section = ?, parent_name = ?, parent_whatsapp = ?, monthly_fee = ?, parent_pin = ?, parent_username = ?, parent_password_hash = ?
      WHERE id = ?`
@@ -1607,7 +1639,8 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
     });
   }
 
-  const updated = db.prepare('SELECT * FROM students WHERE id = ?').get(existing.id);
+  const updated = await db.prepare('SELECT * FROM students WHERE id = ?').get(existing.id);
+  void syncRecordToFirestore('students', existing.id, updated);
 
   let whatsappLog = null;
   if (isAdminUser && sendCredentialsWhatsapp && (nextParentUsername || cleanNewPw)) {
@@ -1630,17 +1663,18 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
   res.json({ ...sanitizeStudent(updated), whatsappLog });
 });
 
-app.delete('/api/students/:id', requireAuth, (req, res) => {
+app.delete('/api/students/:id', requireAuth, async (req, res) => {
   const canTeacherDelete = req.auth.role === 'teacher' && req.auth.permissions?.addEditStudents;
   if (req.auth.role !== 'admin' && !canTeacherDelete) {
     return res.status(403).json({ error: 'Only Admin or authorized Teachers can delete students.' });
   }
-  const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.id);
+  const existing = await db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Student not found.' });
   if (req.auth.role === 'teacher' && !teacherCanAccessClass(req.auth, existing.class_name)) {
     return res.status(403).json({ error: 'You cannot delete students outside your assigned classes.' });
   }
-  db.prepare('DELETE FROM students WHERE id = ?').run(existing.id);
+  await db.prepare('DELETE FROM students WHERE id = ?').run(existing.id);
+  void deleteRecordFromFirestore('students', existing.id);
   res.json({ ok: true });
 });
 
@@ -1675,7 +1709,7 @@ app.get('/api/fees', requireAuth, async (req, res) => {
   }
   query += ' ORDER BY f.status ASC, s.roll_no ASC';
 
-  let rows = db.prepare(query).all(...params);
+  let rows = await db.prepare(query).all(...params);
 
   if (req.auth.role === 'teacher') {
     rows = rows.filter((r) => teacherCanAccessClass(req.auth, r.class_name));
@@ -1727,14 +1761,14 @@ app.post('/api/fees', requireRole('admin'), async (req, res) => {
 
   let targetStudents = [];
   if (targetType === 'student') {
-    const st = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+    const st = await db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
     if (!st) return res.status(404).json({ error: 'Selected student not found.' });
     targetStudents = [st];
   } else if (targetType === 'class') {
     if (!className?.trim()) return res.status(400).json({ error: 'Please select a class.' });
-    targetStudents = db.prepare('SELECT * FROM students WHERE class_name = ?').all(className.trim());
+    targetStudents = await db.prepare('SELECT * FROM students WHERE class_name = ?').all(className.trim());
   } else {
-    targetStudents = db.prepare('SELECT * FROM students').all();
+    targetStudents = await db.prepare('SELECT * FROM students').all();
   }
 
   if (targetStudents.length === 0) {
@@ -1752,7 +1786,7 @@ app.post('/api/fees', requireRole('admin'), async (req, res) => {
     const finalAmount = useStudentMonthlyFee ? st.monthly_fee : Number(amount);
     if (!finalAmount || finalAmount <= 0) continue;
 
-    const info = insertInv.run(st.id, billingMonth.trim(), dueDate.trim(), finalAmount);
+    const info = await insertInv.run(st.id, billingMonth.trim(), dueDate.trim(), finalAmount);
     const invId = info.lastInsertRowid;
     created.push(invId);
 
@@ -1763,7 +1797,7 @@ app.post('/api/fees', requireRole('admin'), async (req, res) => {
         billingMonth: billingMonth.trim(),
         invoiceId: invId,
       });
-      db.prepare('UPDATE fee_invoices SET reminder_count = 1, last_reminded_at = ? WHERE id = ?').run(
+      await db.prepare('UPDATE fee_invoices SET reminder_count = 1, last_reminded_at = ? WHERE id = ?').run(
         new Date().toISOString(),
         invId
       );
@@ -1793,26 +1827,29 @@ app.post('/api/fees', requireRole('admin'), async (req, res) => {
   res.status(201).json({ createdCount: created.length, latestLog: logs[0] || null });
 });
 
-app.put('/api/fees/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(req.params.id);
+app.put('/api/fees/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Fee invoice not found.' });
   const { billingMonth, dueDate, amount } = req.body || {};
-  db.prepare('UPDATE fee_invoices SET billing_month = ?, due_date = ?, amount = ? WHERE id = ?').run(
+  await db.prepare('UPDATE fee_invoices SET billing_month = ?, due_date = ?, amount = ? WHERE id = ?').run(
     billingMonth?.trim() || existing.billing_month,
     dueDate?.trim() || existing.due_date,
     amount !== undefined ? Math.max(1, Number(amount)) : existing.amount,
     existing.id
   );
-  res.json(db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(existing.id));
+  const updatedFee = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(existing.id);
+  void syncRecordToFirestore('fee_invoices', existing.id, updatedFee);
+  res.json(updatedFee);
 });
 
-app.delete('/api/fees/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(req.params.id);
+app.delete('/api/fees/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Fee invoice not found.' });
   if (existing.status === 'paid') {
     return res.status(400).json({ error: 'Paid invoices cannot be deleted.' });
   }
-  db.prepare('DELETE FROM fee_invoices WHERE id = ?').run(existing.id);
+  await db.prepare('DELETE FROM fee_invoices WHERE id = ?').run(existing.id);
+  void deleteRecordFromFirestore('fee_invoices', existing.id);
   res.json({ ok: true });
 });
 
@@ -1821,7 +1858,7 @@ app.post('/api/fees/:id/remind', requireAuth, async (req, res) => {
     return res.status(403).json({ error: 'Only Admin or authorized staff can send fee reminders.' });
   }
 
-  const invoice = db
+  const invoice = await db
     .prepare(
       `SELECT f.*, s.roll_no, s.student_name, s.class_name, s.parent_name, s.parent_whatsapp
        FROM fee_invoices f JOIN students s ON s.id = f.student_id
@@ -1843,7 +1880,7 @@ app.post('/api/fees/:id/remind', requireAuth, async (req, res) => {
   });
 
   const now = new Date().toISOString();
-  db.prepare('UPDATE fee_invoices SET reminder_count = reminder_count + 1, last_reminded_at = ? WHERE id = ?').run(
+  await db.prepare('UPDATE fee_invoices SET reminder_count = reminder_count + 1, last_reminded_at = ? WHERE id = ?').run(
     now,
     invoice.id
   );
@@ -1873,7 +1910,7 @@ app.post('/api/fees/:id/remind', requireAuth, async (req, res) => {
 
 app.post('/api/fees/remind-due', requireRole('admin'), async (_req, res) => {
   const settings = getSchoolSettings();
-  const pending = db
+  const pending = await db
     .prepare(
       `SELECT f.*, s.student_name, s.parent_name, s.parent_whatsapp
        FROM fee_invoices f JOIN students s ON s.id = f.student_id
@@ -1890,7 +1927,7 @@ app.post('/api/fees/remind-due', requireRole('admin'), async (_req, res) => {
       billingMonth: invoice.billing_month,
       invoiceId: invoice.id,
     });
-    db.prepare('UPDATE fee_invoices SET reminder_count = reminder_count + 1, last_reminded_at = ? WHERE id = ?').run(
+    await db.prepare('UPDATE fee_invoices SET reminder_count = reminder_count + 1, last_reminded_at = ? WHERE id = ?').run(
       now,
       invoice.id
     );
@@ -1925,7 +1962,7 @@ app.post('/api/fees/run-scheduler', requireRole('admin'), async (req, res) => {
 });
 
 app.post('/api/fees/:id/pay', requireAuth, async (req, res) => {
-  const invoice = db
+  const invoice = await db
     .prepare(
       `SELECT f.*, s.roll_no, s.student_name, s.class_name, s.parent_name, s.parent_whatsapp
        FROM fee_invoices f JOIN students s ON s.id = f.student_id
@@ -1958,13 +1995,13 @@ app.post('/api/fees/:id/pay', requireAuth, async (req, res) => {
       });
     }
 
-    db.prepare(
+    await db.prepare(
       `UPDATE fee_invoices
        SET status = 'pending_verification', upi_txn_ref = ?
        WHERE id = ?`
     ).run(submittedRef, invoice.id);
 
-    const updated = db
+    const updated = await db
       .prepare(
         `SELECT f.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name, s.parent_whatsapp
          FROM fee_invoices f JOIN students s ON s.id = f.student_id
@@ -1983,7 +2020,7 @@ app.post('/api/fees/:id/pay', requireAuth, async (req, res) => {
   const receiptNo = `REC-SVN-${invoice.roll_no}-${String(invoice.id).padStart(3, '0')}`;
   const paidAt = new Date().toISOString();
 
-  db.prepare(
+  await db.prepare(
     `UPDATE fee_invoices
      SET status = 'paid', upi_txn_ref = ?, receipt_no = ?, paid_at = ?
      WHERE id = ?`
@@ -2002,19 +2039,20 @@ app.post('/api/fees/:id/pay', requireAuth, async (req, res) => {
     attachmentUrl: receiptUrl,
   });
 
-  const updated = db
+  const updated = await db
     .prepare(
       `SELECT f.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name, s.parent_whatsapp
        FROM fee_invoices f JOIN students s ON s.id = f.student_id
        WHERE f.id = ?`
     )
     .get(invoice.id);
+  void syncRecordToFirestore('fee_invoices', invoice.id, updated);
 
   res.json({ invoice: updated, whatsappLog: waLog });
 });
 
-app.get('/api/fees/:id/receipt.pdf', requireAuth, (req, res) => {
-  const row = db
+app.get('/api/fees/:id/receipt.pdf', requireAuth, async (req, res) => {
+  const row = await db
     .prepare(
       `SELECT f.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name, s.parent_whatsapp
        FROM fee_invoices f JOIN students s ON s.id = f.student_id
@@ -2043,14 +2081,14 @@ app.get('/api/fees/:id/receipt.pdf', requireAuth, (req, res) => {
 // ============================
 // 03. ATTENDANCE & 10 AM ALERTS
 // ============================
-app.get('/api/attendance/my-children', requireRole('parent'), (req, res) => {
+app.get('/api/attendance/my-children', requireRole('parent'), async (req, res) => {
   if (!req.auth.permissions?.showAttendance) {
     return res.status(403).json({ error: 'Attendance view is hidden for Parents by School Admin.' });
   }
   const childIds = req.auth.childIds || [];
   if (childIds.length === 0) return res.json([]);
   const placeholders = childIds.map(() => '?').join(',');
-  const rows = db
+  const rows = await db
     .prepare(
       `SELECT a.*, s.roll_no, s.student_name, s.class_name, s.section
        FROM attendance a
@@ -2063,7 +2101,7 @@ app.get('/api/attendance/my-children', requireRole('parent'), (req, res) => {
   res.json(rows);
 });
 
-app.get('/api/attendance', requireRole('admin', 'teacher'), (req, res) => {
+app.get('/api/attendance', requireRole('admin', 'teacher'), async (req, res) => {
   const date = req.query.date || new Date().toISOString().slice(0, 10);
   const className = req.query.className || 'Class 5';
 
@@ -2071,11 +2109,11 @@ app.get('/api/attendance', requireRole('admin', 'teacher'), (req, res) => {
     return res.status(403).json({ error: `You are not assigned to ${className}.` });
   }
 
-  const students = db
+  const students = await db
     .prepare('SELECT * FROM students WHERE class_name = ? ORDER BY roll_no ASC')
     .all(className);
 
-  const marks = db.prepare('SELECT * FROM attendance WHERE date = ?').all(date);
+  const marks = await db.prepare('SELECT * FROM attendance WHERE date = ?').all(date);
   const markMap = new Map(marks.map((m) => [m.student_id, m]));
 
   const rows = students.map((st) => {
@@ -2097,7 +2135,7 @@ app.get('/api/attendance', requireRole('admin', 'teacher'), (req, res) => {
   res.json({ date, className, holidayInfo: checkHoliday(date), students: rows });
 });
 
-app.post('/api/attendance', requireRole('admin', 'teacher'), (req, res) => {
+app.post('/api/attendance', requireRole('admin', 'teacher'), async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.markAttendance) {
     return res.status(403).json({ error: 'Attendance marking is disabled for Teachers by Admin.' });
   }
@@ -2120,10 +2158,10 @@ app.post('/api/attendance', requireRole('admin', 'teacher'), (req, res) => {
   let savedCount = 0;
   for (const r of records) {
     if (r.status !== 'P' && r.status !== 'A') continue;
-    const st = db.prepare('SELECT class_name FROM students WHERE id = ?').get(r.studentId);
+    const st = await db.prepare('SELECT class_name FROM students WHERE id = ?').get(r.studentId);
     if (!st) continue;
     if (req.auth.role === 'teacher' && !teacherCanAccessClass(req.auth, st.class_name)) continue;
-    upsert.run(r.studentId, date, r.status, now);
+    await upsert.run(r.studentId, date, r.status, now);
     savedCount++;
   }
 
@@ -2163,7 +2201,7 @@ app.post('/api/attendance/send-absent-alerts', requireRole('admin', 'teacher'), 
 
   const settings = getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
-  const absentees = db
+  const absentees = await db
     .prepare(query)
     .all(...params)
     .filter((item) => teacherCanAccessClass(req.auth, item.class_name));
@@ -2187,19 +2225,19 @@ app.post('/api/attendance/send-absent-alerts', requireRole('admin', 'teacher'), 
         schoolName,
       ],
     });
-    db.prepare('UPDATE attendance SET alert_sent = 1 WHERE id = ?').run(item.attendance_id);
+    await db.prepare('UPDATE attendance SET alert_sent = 1 WHERE id = ?').run(item.attendance_id);
     logs.push(waLog);
   }
 
   res.json({ alertedCount: logs.length, whatsappLogs: logs });
 });
 
-app.get('/api/attendance/absentees', requireRole('admin', 'teacher'), (req, res) => {
+app.get('/api/attendance/absentees', requireRole('admin', 'teacher'), async (req, res) => {
   const date = req.query.date || new Date().toISOString().slice(0, 10);
   const settings = getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
 
-  const rows = db
+  const rows = await db
     .prepare(
       `SELECT a.id AS attendance_id, a.date, a.reason, a.marked_at, a.alert_sent,
               s.id AS student_id, s.roll_no, s.student_name, s.class_name, s.section, s.parent_name, s.parent_whatsapp
@@ -2254,7 +2292,7 @@ app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (
 
   if (Array.isArray(studentIds) && studentIds.length > 0) {
     for (const sid of studentIds) {
-      const st = db.prepare('SELECT * FROM students WHERE id = ?').get(sid);
+      const st = await db.prepare('SELECT * FROM students WHERE id = ?').get(sid);
       if (st && teacherCanAccessClass(req.auth, st.class_name)) {
         targetStudentsMap.set(st.id, st);
       }
@@ -2267,7 +2305,7 @@ app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (
       .map((t) => t.trim())
       .filter(Boolean);
     for (const token of tokens) {
-      const st = db.prepare('SELECT * FROM students WHERE roll_no = ?').get(token);
+      const st = await db.prepare('SELECT * FROM students WHERE roll_no = ?').get(token);
       if (st && teacherCanAccessClass(req.auth, st.class_name)) {
         targetStudentsMap.set(st.id, st);
       } else {
@@ -2307,7 +2345,7 @@ app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (
 
   const logs = [];
   for (const st of targetStudents) {
-    upsertAbsent.run(st.id, date, cleanReason, now, shouldSendWhatsapp ? 1 : 0);
+    await upsertAbsent.run(st.id, date, cleanReason, now, shouldSendWhatsapp ? 1 : 0);
 
     if (shouldSendWhatsapp) {
       const waLog = await sendAutomatedWhatsApp({
@@ -2341,19 +2379,19 @@ app.post('/api/attendance/mark-absent', requireRole('admin', 'teacher'), async (
   });
 });
 
-app.post('/api/attendance/mark-present', requireRole('admin', 'teacher'), (req, res) => {
+app.post('/api/attendance/mark-present', requireRole('admin', 'teacher'), async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.markAttendance) {
     return res.status(403).json({ error: 'Attendance marking is disabled for Teachers by Admin.' });
   }
   const { studentId, date = new Date().toISOString().slice(0, 10) } = req.body || {};
   if (!studentId) return res.status(400).json({ error: 'studentId is required.' });
-  const st = db.prepare('SELECT class_name FROM students WHERE id = ?').get(studentId);
+  const st = await db.prepare('SELECT class_name FROM students WHERE id = ?').get(studentId);
   if (!st || !teacherCanAccessClass(req.auth, st.class_name)) {
     return res.status(403).json({ error: 'Student is outside your assigned classes.' });
   }
 
   const now = new Date().toISOString();
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO attendance (student_id, date, status, reason, marked_at, alert_sent)
     VALUES (?, ?, 'P', '', ?, 0)
     ON CONFLICT(student_id, date) DO UPDATE SET
@@ -2369,7 +2407,7 @@ app.post('/api/attendance/mark-present', requireRole('admin', 'teacher'), (req, 
 // ============================
 // 04. RESULTS & REPORT CARD PDF
 // ============================
-app.get('/api/results', (req, res) => {
+app.get('/api/results', async (req, res) => {
   const rollNo = req.query.rollNo?.trim();
 
   if (req.auth.role === 'guest') {
@@ -2381,7 +2419,7 @@ app.get('/api/results', (req, res) => {
   }
 
   if (!rollNo) {
-    let all = db
+    let all = await db
       .prepare(
         `SELECT r.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name
          FROM exam_results r
@@ -2404,7 +2442,7 @@ app.get('/api/results', (req, res) => {
     return res.json(all);
   }
 
-  const row = db
+  const row = await db
     .prepare(
       `SELECT r.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name
        FROM exam_results r
@@ -2431,12 +2469,12 @@ app.get('/api/results', (req, res) => {
   });
 });
 
-app.put('/api/results/:studentId', requireRole('admin', 'teacher'), (req, res) => {
+app.put('/api/results/:studentId', requireRole('admin', 'teacher'), async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.editResults) {
     return res.status(403).json({ error: 'Editing exam results is disabled for Teachers by Admin.' });
   }
 
-  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.studentId);
+  const student = await db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.studentId);
   if (!student) return res.status(404).json({ error: 'Student not found.' });
   if (req.auth.role === 'teacher' && !teacherCanAccessClass(req.auth, student.class_name)) {
     return res.status(403).json({ error: 'You cannot edit results outside your assigned classes.' });
@@ -2470,9 +2508,9 @@ app.put('/api/results/:studentId', requireRole('admin', 'teacher'), (req, res) =
     percentage >= 90 ? 'A+' : percentage >= 80 ? 'A' : percentage >= 70 ? 'B+' : percentage >= 60 ? 'B' : percentage >= 33 ? 'C' : 'F';
   const status = req.body?.status?.trim() || (percentage >= 33 ? 'PASS' : 'NEEDS IMPROVEMENT');
 
-  const existing = db.prepare('SELECT id FROM exam_results WHERE student_id = ?').get(student.id);
+  const existing = await db.prepare('SELECT id FROM exam_results WHERE student_id = ?').get(student.id);
   if (existing) {
-    db.prepare(
+    await db.prepare(
       `UPDATE exam_results
        SET exam_name = ?, academic_year = ?, subjects_json = ?, total_marks = ?, max_marks = ?, percentage = ?, grade = ?, status = ?
        WHERE id = ?`
@@ -2488,7 +2526,7 @@ app.put('/api/results/:studentId', requireRole('admin', 'teacher'), (req, res) =
       existing.id
     );
   } else {
-    db.prepare(
+    await db.prepare(
       `INSERT INTO exam_results (student_id, exam_name, academic_year, subjects_json, total_marks, max_marks, percentage, grade, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
@@ -2504,7 +2542,7 @@ app.put('/api/results/:studentId', requireRole('admin', 'teacher'), (req, res) =
     );
   }
 
-  const saved = db
+  const saved = await db
     .prepare(
       `SELECT r.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name
        FROM exam_results r JOIN students s ON s.id = r.student_id
@@ -2519,8 +2557,8 @@ app.put('/api/results/:studentId', requireRole('admin', 'teacher'), (req, res) =
   });
 });
 
-app.get('/api/results/:rollNo/report-card.pdf', (req, res) => {
-  const row = db
+app.get('/api/results/:rollNo/report-card.pdf', async (req, res) => {
+  const row = await db
     .prepare(
       `SELECT r.*, s.roll_no, s.admission_no, s.student_name, s.class_name, s.section, s.parent_name
        FROM exam_results r
@@ -2547,7 +2585,7 @@ app.get('/api/results/:rollNo/report-card.pdf', (req, res) => {
 // ============================
 // 05. NOTICES & BROADCASTS
 // ============================
-app.get('/api/notices', (req, res) => {
+app.get('/api/notices', async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.viewNotices) {
     return res.status(403).json({ error: 'Notices are hidden for Teachers by Admin.' });
   }
@@ -2555,7 +2593,7 @@ app.get('/api/notices', (req, res) => {
     return res.json([]);
   }
 
-  const rows = db.prepare('SELECT * FROM notices ORDER BY id DESC').all();
+  const rows = await db.prepare('SELECT * FROM notices ORDER BY id DESC').all();
 
   if (req.auth.role === 'parent') {
     const childClasses = new Set((req.auth.children || []).map((c) => c.class_name));
@@ -2586,23 +2624,24 @@ app.post('/api/notices', requireRole('admin', 'teacher'), async (req, res) => {
 
   let targetStudents;
   if (audience === 'All Parents') {
-    targetStudents = db.prepare('SELECT * FROM students').all();
+    targetStudents = await db.prepare('SELECT * FROM students').all();
   } else {
-    targetStudents = db.prepare('SELECT * FROM students WHERE class_name = ?').all(audience);
+    targetStudents = await db.prepare('SELECT * FROM students WHERE class_name = ?').all(audience);
   }
 
   const skipExternalDelivery = sendMode === 'group_safe';
   const effectiveChannel = skipExternalDelivery ? 'Portal + WA Group Share' : channel;
 
   const createdAt = new Date().toISOString();
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO notices (title, body, audience, channel, recipients_count, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`
     )
     .run(title.trim(), body.trim(), audience, effectiveChannel, targetStudents.length, createdAt);
 
-  const notice = db.prepare('SELECT * FROM notices WHERE id = ?').get(info.lastInsertRowid);
+  const notice = await db.prepare('SELECT * FROM notices WHERE id = ?').get(info.lastInsertRowid);
+  void syncRecordToFirestore('notices', notice.id, notice);
 
   const settings = getSchoolSettings();
   const schoolName = settings?.school_name || 'SVN Public School';
@@ -2629,30 +2668,33 @@ app.post('/api/notices', requireRole('admin', 'teacher'), async (req, res) => {
   });
 });
 
-app.put('/api/notices/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id);
+app.put('/api/notices/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Notice not found.' });
   const { title, body, audience } = req.body || {};
-  db.prepare('UPDATE notices SET title = ?, body = ?, audience = ? WHERE id = ?').run(
+  await db.prepare('UPDATE notices SET title = ?, body = ?, audience = ? WHERE id = ?').run(
     title?.trim() || existing.title,
     body?.trim() || existing.body,
     audience?.trim() || existing.audience,
     existing.id
   );
-  res.json(db.prepare('SELECT * FROM notices WHERE id = ?').get(existing.id));
+  const updatedNotice = await db.prepare('SELECT * FROM notices WHERE id = ?').get(existing.id);
+  void syncRecordToFirestore('notices', existing.id, updatedNotice);
+  res.json(updatedNotice);
 });
 
-app.delete('/api/notices/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id);
+app.delete('/api/notices/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Notice not found.' });
-  db.prepare('DELETE FROM notices WHERE id = ?').run(existing.id);
+  await db.prepare('DELETE FROM notices WHERE id = ?').run(existing.id);
+  void deleteRecordFromFirestore('notices', existing.id);
   res.json({ ok: true });
 });
 
 // ============================
 // WHATSAPP LOGS (ROLE-SCOPED)
 // ============================
-app.get('/api/whatsapp-logs', requireAuth, (req, res) => {
+app.get('/api/whatsapp-logs', requireAuth, async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.viewWhatsappLogs) {
     return res.status(403).json({ error: 'WhatsApp logs are restricted by School Admin.' });
   }
@@ -2661,7 +2703,7 @@ app.get('/api/whatsapp-logs', requireAuth, (req, res) => {
   }
 
   const limit = Math.min(100, Number(req.query.limit || 40));
-  let rows = db
+  let rows = await db
     .prepare('SELECT * FROM whatsapp_logs ORDER BY id DESC LIMIT ?')
     .all(req.auth.role === 'parent' ? 200 : limit);
 
@@ -2679,7 +2721,7 @@ app.get('/api/whatsapp-logs', requireAuth, (req, res) => {
 // ============================
 // LIVE WHATSAPP WEB (QR CONNECT) & DIRECT MESSAGING
 // ============================
-app.get('/api/whatsapp-web/status', requireRole('admin'), (_req, res) => {
+app.get('/api/whatsapp-web/status', requireRole('admin'), async (_req, res) => {
   res.json(getWaWebStatus());
 });
 
@@ -2775,13 +2817,13 @@ app.post('/api/whatsapp/send-custom', requireAuth, async (req, res) => {
 
   let targetStudents = [];
   if (targetType === 'student' && studentId) {
-    const st = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+    const st = await db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
     if (!st) return res.status(404).json({ error: 'Student not found.' });
     targetStudents = [st];
   } else if (targetType === 'class' && className.trim()) {
-    targetStudents = db.prepare('SELECT * FROM students WHERE class_name = ?').all(className.trim());
+    targetStudents = await db.prepare('SELECT * FROM students WHERE class_name = ?').all(className.trim());
   } else {
-    targetStudents = db.prepare('SELECT * FROM students').all();
+    targetStudents = await db.prepare('SELECT * FROM students').all();
   }
 
   if (req.auth.role === 'teacher') {
@@ -2807,12 +2849,12 @@ app.post('/api/whatsapp/send-custom', requireAuth, async (req, res) => {
 // ============================
 // 06. HOMEWORK & DAILY DIARY
 // ============================
-app.get('/api/homework', requireAuth, (req, res) => {
+app.get('/api/homework', requireAuth, async (req, res) => {
   if (req.auth.role === 'parent' && !req.auth.permissions?.showHomework) {
     return res.status(403).json({ error: 'Homework is hidden for Parents by School Admin.' });
   }
   const { className } = req.query;
-  let rows = db.prepare('SELECT * FROM homework ORDER BY due_date DESC, id DESC LIMIT 100').all();
+  let rows = await db.prepare('SELECT * FROM homework ORDER BY due_date DESC, id DESC LIMIT 100').all();
   if (className && className !== 'All') {
     rows = rows.filter((r) => r.class_name === className);
   }
@@ -2838,7 +2880,7 @@ app.post('/api/homework', requireRole('admin', 'teacher'), async (req, res) => {
   }
 
   const nowIso = new Date().toISOString();
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO homework (class_name, section, subject, title, description, due_date, teacher_name, created_by_user_id, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -2855,13 +2897,14 @@ app.post('/api/homework', requireRole('admin', 'teacher'), async (req, res) => {
       nowIso
     );
 
-  const created = db.prepare('SELECT * FROM homework WHERE id = ?').get(info.lastInsertRowid);
+  const created = await db.prepare('SELECT * FROM homework WHERE id = ?').get(info.lastInsertRowid);
+  void syncRecordToFirestore('homework', created.id, created);
   let notifiedCount = 0;
 
   if (notifyParents) {
     const settings = getSchoolSettings();
     const schoolName = settings?.school_name || 'SVN Public School';
-    const classStudents = db.prepare('SELECT * FROM students WHERE class_name = ?').all(className.trim());
+    const classStudents = await db.prepare('SELECT * FROM students WHERE class_name = ?').all(className.trim());
     const seen = new Set();
     for (const st of classStudents) {
       const p10 = phoneLast10(st.parent_whatsapp);
@@ -2887,28 +2930,28 @@ app.post('/api/homework', requireRole('admin', 'teacher'), async (req, res) => {
   res.status(201).json({ homework: created, notifiedCount });
 });
 
-app.delete('/api/homework/:id', requireRole('admin', 'teacher'), (req, res) => {
+app.delete('/api/homework/:id', requireRole('admin', 'teacher'), async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.manageHomework) {
     return res.status(403).json({ error: 'Deleting homework is disabled for Teachers.' });
   }
-  const existing = db.prepare('SELECT * FROM homework WHERE id = ?').get(req.params.id);
+  const existing = await db.prepare('SELECT * FROM homework WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Homework not found.' });
   if (req.auth.role === 'teacher' && !teacherCanAccessClass(req.auth, existing.class_name)) {
     return res.status(403).json({ error: 'Access denied.' });
   }
-  db.prepare('DELETE FROM homework WHERE id = ?').run(existing.id);
+  await db.prepare('DELETE FROM homework WHERE id = ?').run(existing.id);
   res.json({ ok: true });
 });
 
 // ============================
 // 07. CLASS TIMETABLE
 // ============================
-app.get('/api/timetable', requireAuth, (req, res) => {
+app.get('/api/timetable', requireAuth, async (req, res) => {
   if (req.auth.role === 'parent' && !req.auth.permissions?.showTimetable) {
     return res.status(403).json({ error: 'Timetable is hidden for Parents by School Admin.' });
   }
   const { className } = req.query;
-  let rows = db.prepare('SELECT * FROM timetable ORDER BY class_name ASC, day_of_week ASC, period_no ASC').all();
+  let rows = await db.prepare('SELECT * FROM timetable ORDER BY class_name ASC, day_of_week ASC, period_no ASC').all();
   if (className && className !== 'All') {
     rows = rows.filter((r) => r.class_name === className);
   }
@@ -2921,7 +2964,7 @@ app.get('/api/timetable', requireAuth, (req, res) => {
   res.json(rows);
 });
 
-app.post('/api/timetable', requireRole('admin', 'teacher'), (req, res) => {
+app.post('/api/timetable', requireRole('admin', 'teacher'), async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.manageTimetable) {
     return res.status(403).json({ error: 'Editing timetable is disabled for Teachers.' });
   }
@@ -2932,32 +2975,32 @@ app.post('/api/timetable', requireRole('admin', 'teacher'), (req, res) => {
   if (req.auth.role === 'teacher' && !teacherCanAccessClass(req.auth, className.trim())) {
     return res.status(403).json({ error: 'You cannot edit timetable outside your assigned classes.' });
   }
-  const info = db
+  const info = await db
     .prepare(
       'INSERT INTO timetable (class_name, day_of_week, period_no, time_slot, subject, teacher_name) VALUES (?, ?, ?, ?, ?, ?)'
     )
     .run(className.trim(), dayOfWeek.trim(), Number(periodNo) || 1, timeSlot.trim(), subject.trim(), teacherName.trim());
-  res.status(201).json(db.prepare('SELECT * FROM timetable WHERE id = ?').get(info.lastInsertRowid));
+  res.status(201).json(await db.prepare('SELECT * FROM timetable WHERE id = ?').get(info.lastInsertRowid));
 });
 
-app.delete('/api/timetable/:id', requireRole('admin', 'teacher'), (req, res) => {
+app.delete('/api/timetable/:id', requireRole('admin', 'teacher'), async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.manageTimetable) {
     return res.status(403).json({ error: 'Editing timetable is disabled for Teachers.' });
   }
-  const existing = db.prepare('SELECT * FROM timetable WHERE id = ?').get(req.params.id);
+  const existing = await db.prepare('SELECT * FROM timetable WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Timetable entry not found.' });
   if (req.auth.role === 'teacher' && !teacherCanAccessClass(req.auth, existing.class_name)) {
     return res.status(403).json({ error: 'Access denied.' });
   }
-  db.prepare('DELETE FROM timetable WHERE id = ?').run(existing.id);
+  await db.prepare('DELETE FROM timetable WHERE id = ?').run(existing.id);
   res.json({ ok: true });
 });
 
 // ============================
 // 08. PARENT LEAVE REQUESTS
 // ============================
-app.get('/api/leaves', requireAuth, (req, res) => {
-  let rows = db
+app.get('/api/leaves', requireAuth, async (req, res) => {
+  let rows = await db
     .prepare(
       `SELECT l.*, s.roll_no, s.student_name, s.class_name, s.section, s.parent_name, s.parent_whatsapp
        FROM leave_requests l
@@ -2981,7 +3024,7 @@ app.get('/api/leaves', requireAuth, (req, res) => {
   res.json(rows);
 });
 
-app.post('/api/leaves', requireAuth, (req, res) => {
+app.post('/api/leaves', requireAuth, async (req, res) => {
   if (req.auth.role === 'parent' && !req.auth.permissions?.allowLeaveRequests) {
     return res.status(403).json({ error: 'Leave requests are currently disabled by Admin.' });
   }
@@ -2992,20 +3035,20 @@ app.post('/api/leaves', requireAuth, (req, res) => {
   if (req.auth.role === 'parent' && !(req.auth.childIds || []).includes(Number(studentId))) {
     return res.status(403).json({ error: 'You can only submit leave requests for your own child.' });
   }
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO leave_requests (student_id, from_date, to_date, reason, status, created_at)
        VALUES (?, ?, ?, ?, 'Pending', ?)`
     )
     .run(Number(studentId), fromDate.trim(), toDate.trim(), reason.trim(), new Date().toISOString());
-  res.status(201).json(db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(info.lastInsertRowid));
+  res.status(201).json(await db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(info.lastInsertRowid));
 });
 
 app.patch('/api/leaves/:id', requireRole('admin', 'teacher'), async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.reviewLeaves) {
     return res.status(403).json({ error: 'Reviewing leaves is disabled for Teachers.' });
   }
-  const row = db
+  const row = await db
     .prepare(
       `SELECT l.*, s.student_name, s.class_name, s.parent_name, s.parent_whatsapp
        FROM leave_requests l JOIN students s ON s.id = l.student_id
@@ -3020,7 +3063,7 @@ app.patch('/api/leaves/:id', requireRole('admin', 'teacher'), async (req, res) =
   if (!['Approved', 'Rejected', 'Pending'].includes(status)) {
     return res.status(400).json({ error: 'Invalid status.' });
   }
-  db.prepare('UPDATE leave_requests SET status = ?, reviewed_by = ?, review_note = ? WHERE id = ?').run(
+  await db.prepare('UPDATE leave_requests SET status = ?, reviewed_by = ?, review_note = ? WHERE id = ?').run(
     status,
     req.auth.user?.fullName || 'School Office',
     reviewNote.trim(),
@@ -3048,47 +3091,49 @@ app.patch('/api/leaves/:id', requireRole('admin', 'teacher'), async (req, res) =
 // ============================
 // 09. TRANSPORT ROUTES & ASSIGNMENT
 // ============================
-app.get('/api/transport', requireAuth, (req, res) => {
+app.get('/api/transport', requireAuth, async (req, res) => {
   if (req.auth.role === 'teacher' && !req.auth.permissions?.viewTransport) {
     return res.status(403).json({ error: 'Transport details are hidden for Teachers by Admin.' });
   }
   if (req.auth.role === 'parent' && !req.auth.permissions?.showTransport) {
     return res.status(403).json({ error: 'Transport details are hidden for Parents by Admin.' });
   }
-  const routes = db.prepare('SELECT * FROM transport_routes ORDER BY id ASC').all();
+  const routes = await db.prepare('SELECT * FROM transport_routes ORDER BY id ASC').all();
   if (req.auth.role === 'parent') {
     const routeIds = new Set((req.auth.children || []).map((c) => c.transport_route_id).filter(Boolean));
     return res.json(routes.filter((r) => routeIds.has(r.id)));
   }
-  const enriched = routes.map((r) => ({
-    ...r,
-    studentCount: db.prepare('SELECT COUNT(*) AS cnt FROM students WHERE transport_route_id = ?').get(r.id).cnt,
-  }));
+  const enriched = await Promise.all(
+    routes.map(async (r) => ({
+      ...r,
+      studentCount: (await db.prepare('SELECT COUNT(*) AS cnt FROM students WHERE transport_route_id = ?').get(r.id))?.cnt ?? 0,
+    }))
+  );
   res.json(enriched);
 });
 
-app.post('/api/transport', requireRole('admin'), (req, res) => {
+app.post('/api/transport', requireRole('admin'), async (req, res) => {
   const { routeName, vehicleNo, driverName, driverPhone, stopsText, monthlyFee = 600 } = req.body || {};
   if (!routeName?.trim() || !vehicleNo?.trim() || !driverName?.trim() || !driverPhone?.trim() || !stopsText?.trim()) {
     return res.status(400).json({ error: 'All route fields are required.' });
   }
-  const info = db
+  const info = await db
     .prepare(
       'INSERT INTO transport_routes (route_name, vehicle_no, driver_name, driver_phone, stops_text, monthly_fee) VALUES (?, ?, ?, ?, ?, ?)'
     )
     .run(routeName.trim(), vehicleNo.trim(), driverName.trim(), normalizePhone(driverPhone), stopsText.trim(), Math.max(0, Number(monthlyFee) || 0));
-  res.status(201).json(db.prepare('SELECT * FROM transport_routes WHERE id = ?').get(info.lastInsertRowid));
+  res.status(201).json(await db.prepare('SELECT * FROM transport_routes WHERE id = ?').get(info.lastInsertRowid));
 });
 
-app.delete('/api/transport/:id', requireRole('admin'), (req, res) => {
-  db.prepare('UPDATE students SET transport_route_id = NULL WHERE transport_route_id = ?').run(req.params.id);
-  db.prepare('DELETE FROM transport_routes WHERE id = ?').run(req.params.id);
+app.delete('/api/transport/:id', requireRole('admin'), async (req, res) => {
+  await db.prepare('UPDATE students SET transport_route_id = NULL WHERE transport_route_id = ?').run(req.params.id);
+  await db.prepare('DELETE FROM transport_routes WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
-app.patch('/api/students/:id/transport', requireRole('admin'), (req, res) => {
+app.patch('/api/students/:id/transport', requireRole('admin'), async (req, res) => {
   const { transportRouteId } = req.body || {};
-  db.prepare('UPDATE students SET transport_route_id = ? WHERE id = ?').run(
+  await db.prepare('UPDATE students SET transport_route_id = ? WHERE id = ?').run(
     transportRouteId ? Number(transportRouteId) : null,
     req.params.id
   );
@@ -3098,11 +3143,11 @@ app.patch('/api/students/:id/transport', requireRole('admin'), (req, res) => {
 // ============================
 // 10. GALLERY, FEE STRUCTURE, PROMOTION & CERTIFICATES
 // ============================
-app.get('/api/gallery', (_req, res) => {
-  res.json(db.prepare('SELECT * FROM gallery_items ORDER BY id DESC').all());
+app.get('/api/gallery', async (_req, res) => {
+  res.json(await db.prepare('SELECT * FROM gallery_items ORDER BY id DESC').all());
 });
 
-app.post('/api/gallery', requireRole('admin'), (req, res) => {
+app.post('/api/gallery', requireRole('admin'), async (req, res) => {
   const { title, category = 'Campus', description = '', imageUrl = '', eventDate } = req.body || {};
   if (!title?.trim()) return res.status(400).json({ error: 'Title is required.' });
   const cleanImg = String(imageUrl || '').trim();
@@ -3119,7 +3164,7 @@ app.post('/api/gallery', requireRole('admin'), (req, res) => {
       }
     }
   }
-  const info = db
+  const info = await db
     .prepare(
       'INSERT INTO gallery_items (title, category, description, image_url, event_date, created_at) VALUES (?, ?, ?, ?, ?, ?)'
     )
@@ -3131,23 +3176,23 @@ app.post('/api/gallery', requireRole('admin'), (req, res) => {
       eventDate?.trim() || new Date().toISOString().slice(0, 10),
       new Date().toISOString()
     );
-  res.status(201).json(db.prepare('SELECT * FROM gallery_items WHERE id = ?').get(info.lastInsertRowid));
+  res.status(201).json(await db.prepare('SELECT * FROM gallery_items WHERE id = ?').get(info.lastInsertRowid));
 });
 
-app.delete('/api/gallery/:id', requireRole('admin'), (req, res) => {
-  db.prepare('DELETE FROM gallery_items WHERE id = ?').run(req.params.id);
+app.delete('/api/gallery/:id', requireRole('admin'), async (req, res) => {
+  await db.prepare('DELETE FROM gallery_items WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
-app.get('/api/fee-structures', (_req, res) => {
-  res.json(db.prepare('SELECT * FROM fee_structures ORDER BY id ASC').all());
+app.get('/api/fee-structures', async (_req, res) => {
+  res.json(await db.prepare('SELECT * FROM fee_structures ORDER BY id ASC').all());
 });
 
-app.put('/api/fee-structures/:id', requireRole('admin'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM fee_structures WHERE id = ?').get(req.params.id);
+app.put('/api/fee-structures/:id', requireRole('admin'), async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM fee_structures WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Fee structure row not found.' });
   const { monthlyTuition, annualCharges, computerLabFee, ageCriteria } = req.body || {};
-  db.prepare(
+  await db.prepare(
     'UPDATE fee_structures SET monthly_tuition = ?, annual_charges = ?, computer_lab_fee = ?, age_criteria = ? WHERE id = ?'
   ).run(
     monthlyTuition !== undefined ? Math.max(0, Number(monthlyTuition)) : existing.monthly_tuition,
@@ -3156,15 +3201,15 @@ app.put('/api/fee-structures/:id', requireRole('admin'), (req, res) => {
     ageCriteria !== undefined ? String(ageCriteria).trim() : existing.age_criteria,
     existing.id
   );
-  res.json(db.prepare('SELECT * FROM fee_structures WHERE id = ?').get(existing.id));
+  res.json(await db.prepare('SELECT * FROM fee_structures WHERE id = ?').get(existing.id));
 });
 
-app.post('/api/crm/promote-students', requireRole('admin'), (req, res) => {
+app.post('/api/crm/promote-students', requireRole('admin'), async (req, res) => {
   const { fromClass, toClass } = req.body || {};
   if (!fromClass?.trim() || !toClass?.trim() || fromClass === toClass) {
     return res.status(400).json({ error: 'Select distinct source and target classes.' });
   }
-  const info = db.prepare('UPDATE students SET class_name = ? WHERE class_name = ?').run(toClass.trim(), fromClass.trim());
+  const info = await db.prepare('UPDATE students SET class_name = ? WHERE class_name = ?').run(toClass.trim(), fromClass.trim());
   res.json({ ok: true, promotedCount: info.changes });
 });
 
@@ -3179,7 +3224,7 @@ if (fs.existsSync(clientDist)) {
 }
 
 const HOST = process.env.HOST || '0.0.0.0';
-app.listen(PORT, HOST, () => {
+app.listen(PORT, HOST, async () => {
   console.log(`SVN Public School CRM & Portal running on:`);
   console.log(`  Local:   http://localhost:${PORT}`);
   const nets = os.networkInterfaces();
@@ -3191,5 +3236,6 @@ app.listen(PORT, HOST, () => {
     }
   }
   startDailyFeeScheduler();
-  autoResumeWaWebIfConfigured(getSchoolSettings()?.whatsapp_mode);
+  const bootSettings = await getSchoolSettings();
+  void autoResumeWaWebIfConfigured(bootSettings?.whatsapp_mode);
 });

@@ -9,6 +9,9 @@ client/dist/
 .env
 *.env
 !*.env.example
+*-firebase-adminsdk-*.json
+serviceAccountKey*.json
+server/firebase-service-account.json
 
 # Local SQLite database, WAL files & WhatsApp Web session keys
 server/data/*.db

@@ -211,4 +211,8 @@ export const api = {
 
   promoteStudents: (payload) =>
     request('/crm/promote-students', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Firebase Firestore Hybrid Sync
+  getFirebaseStatus: () => request('/firebase/status'),
+  syncFirebase: () => request('/firebase/sync', { method: 'POST' }),
 };

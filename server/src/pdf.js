@@ -22,8 +22,8 @@ function drawHeaderLogo(doc) {
 /**
  * Renders an official Fee Receipt PDF into any writable stream.
  */
-function renderFeeReceiptPdf(writable, invoice, student) {
-  const settings = getSchoolSettings();
+async function renderFeeReceiptPdf(writable, invoice, student) {
+  const settings = await getSchoolSettings();
   const schoolName = (settings?.school_name || 'SVN PUBLIC SCHOOL').toUpperCase();
   const schoolTagline = settings?.school_tagline || 'Affiliated Senior Secondary School • Automated Smart Campus Portal';
   const doc = new PDFDocument({ size: 'A4', margin: 48 });
@@ -171,7 +171,7 @@ function safeFilenamePart(value, fallback = 'doc') {
 /**
  * Streams a crisp official Fee Receipt PDF for the configured school.
  */
-export function streamFeeReceiptPdf(res, invoice, student) {
+export async function streamFeeReceiptPdf(res, invoice, student) {
   res.setHeader('Content-Type', 'application/pdf');
   const rollPart = safeFilenamePart(student.roll_no, 'student');
   const monthPart = safeFilenamePart(invoice.billing_month, 'fee');
@@ -179,7 +179,7 @@ export function streamFeeReceiptPdf(res, invoice, student) {
     'Content-Disposition',
     `attachment; filename="SVN_Fee_Receipt_${rollPart}_${monthPart}.pdf"`
   );
-  renderFeeReceiptPdf(res, invoice, student);
+  await renderFeeReceiptPdf(res, invoice, student);
 }
 
 /**
@@ -192,15 +192,15 @@ export function buildFeeReceiptPdfBuffer(invoice, student) {
     stream.on('data', (chunk) => chunks.push(chunk));
     stream.on('end', () => resolve(Buffer.concat(chunks)));
     stream.on('error', reject);
-    renderFeeReceiptPdf(stream, invoice, student);
+    renderFeeReceiptPdf(stream, invoice, student).catch(reject);
   });
 }
 
 /**
  * Streams a crisp official Annual Report Card PDF for SVN Public School.
  */
-export function streamReportCardPdf(res, result, student) {
-  const settings = getSchoolSettings();
+export async function streamReportCardPdf(res, result, student) {
+  const settings = await getSchoolSettings();
   const schoolName = (settings?.school_name || 'SVN PUBLIC SCHOOL').toUpperCase();
   const schoolTagline = settings?.school_tagline || 'Senior Secondary Affiliated Institution • Academic Excellence Portal';
   const doc = new PDFDocument({ size: 'A4', margin: 48 });

@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createClient } from '@libsql/client';
 import { hashPassword } from './password.js';
 
 export const DEFAULT_TEACHER_PERMISSIONS = {
@@ -48,13 +48,47 @@ const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path
 fs.mkdirSync(dataDir, { recursive: true });
 
 const dbPath = path.join(dataDir, 'svn_school.db');
-export const db = new DatabaseSync(dbPath);
+const tursoUrl = (process.env.TURSO_DATABASE_URL || '').trim();
+const tursoToken = (process.env.TURSO_AUTH_TOKEN || '').trim();
+export const isTursoRemote = Boolean(tursoUrl);
 
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+const client = createClient(
+  tursoUrl
+    ? { url: tursoUrl, authToken: tursoToken || undefined }
+    : { url: pathToFileURL(dbPath).href }
+);
 
-export function initDatabase() {
-  db.exec(`
+export const db = {
+  async exec(sql) {
+    await client.executeMultiple(sql);
+  },
+  prepare(sql) {
+    return {
+      async get(...args) {
+        const res = await client.execute({ sql, args });
+        return res.rows[0] ? { ...res.rows[0] } : undefined;
+      },
+      async all(...args) {
+        const res = await client.execute({ sql, args });
+        return res.rows.map((r) => ({ ...r }));
+      },
+      async run(...args) {
+        const res = await client.execute({ sql, args });
+        return {
+          changes: res.rowsAffected ?? 0,
+          lastInsertRowid: res.lastInsertRowid !== undefined ? Number(res.lastInsertRowid) : undefined,
+        };
+      },
+    };
+  },
+};
+
+export async function initDatabase() {
+  if (!isTursoRemote) {
+    await db.exec('PRAGMA journal_mode = WAL;');
+  }
+  await db.exec('PRAGMA foreign_keys = ON;');
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS admissions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       application_no TEXT UNIQUE NOT NULL,
@@ -288,37 +322,37 @@ export function initDatabase() {
   `);
 
   // Ensure reason column exists on older SQLite databases
-  const attCols = db.prepare('PRAGMA table_info(attendance)').all();
+  const attCols = await db.prepare('PRAGMA table_info(attendance)').all();
   if (!attCols.some((c) => c.name === 'reason')) {
-    db.exec("ALTER TABLE attendance ADD COLUMN reason TEXT DEFAULT ''");
+    await db.exec("ALTER TABLE attendance ADD COLUMN reason TEXT DEFAULT ''");
   }
 
   // Ensure parent auth & transport columns exist on students table
-  const stCols = db.prepare('PRAGMA table_info(students)').all();
+  const stCols = await db.prepare('PRAGMA table_info(students)').all();
   if (!stCols.some((c) => c.name === 'parent_pin')) {
-    db.exec("ALTER TABLE students ADD COLUMN parent_pin TEXT DEFAULT ''");
+    await db.exec("ALTER TABLE students ADD COLUMN parent_pin TEXT DEFAULT ''");
   }
   if (!stCols.some((c) => c.name === 'parent_username')) {
-    db.exec("ALTER TABLE students ADD COLUMN parent_username TEXT DEFAULT ''");
+    await db.exec("ALTER TABLE students ADD COLUMN parent_username TEXT DEFAULT ''");
   }
   if (!stCols.some((c) => c.name === 'parent_password_hash')) {
-    db.exec("ALTER TABLE students ADD COLUMN parent_password_hash TEXT DEFAULT ''");
+    await db.exec("ALTER TABLE students ADD COLUMN parent_password_hash TEXT DEFAULT ''");
   }
   if (!stCols.some((c) => c.name === 'transport_route_id')) {
-    db.exec('ALTER TABLE students ADD COLUMN transport_route_id INTEGER DEFAULT NULL');
+    await db.exec('ALTER TABLE students ADD COLUMN transport_route_id INTEGER DEFAULT NULL');
   }
 
   // Ensure parent session scoping columns exist on sessions table
-  const sessCols = db.prepare('PRAGMA table_info(sessions)').all();
+  const sessCols = await db.prepare('PRAGMA table_info(sessions)').all();
   if (!sessCols.some((c) => c.name === 'parent_student_id')) {
-    db.exec('ALTER TABLE sessions ADD COLUMN parent_student_id INTEGER');
+    await db.exec('ALTER TABLE sessions ADD COLUMN parent_student_id INTEGER');
   }
   if (!sessCols.some((c) => c.name === 'parent_username')) {
-    db.exec("ALTER TABLE sessions ADD COLUMN parent_username TEXT DEFAULT ''");
+    await db.exec("ALTER TABLE sessions ADD COLUMN parent_username TEXT DEFAULT ''");
   }
 
   // Ensure newer settings columns exist on older SQLite databases BEFORE seeding settings
-  const setCols = db.prepare('PRAGMA table_info(school_settings)').all();
+  const setCols = await db.prepare('PRAGMA table_info(school_settings)').all();
   const existingSetCols = new Set(setCols.map((c) => c.name));
   const missingMigrations = [
     ['sunday_holiday_enabled', 'INTEGER NOT NULL DEFAULT 1'],
@@ -352,11 +386,11 @@ export function initDatabase() {
   ];
   for (const [col, def] of missingMigrations) {
     if (!existingSetCols.has(col)) {
-      db.exec(`ALTER TABLE school_settings ADD COLUMN ${col} ${def}`);
+      await db.exec(`ALTER TABLE school_settings ADD COLUMN ${col} ${def}`);
     }
   }
 
-  db.prepare(`
+  await db.prepare(`
     INSERT OR IGNORE INTO school_settings (
       id, school_name, school_tagline, school_phone, upi_vpa, upi_payee_name,
       whatsapp_mode, whatsapp_phone_number_id, whatsapp_token, sunday_holiday_enabled, updated_at
@@ -369,25 +403,25 @@ export function initDatabase() {
     new Date().toISOString()
   );
 
-  seedCrmDefaults();
-  pruneExpiredAuthRecords();
+  await seedCrmDefaults();
+  await pruneExpiredAuthRecords();
 }
 
-export function pruneExpiredAuthRecords() {
+export async function pruneExpiredAuthRecords() {
   const nowIso = new Date().toISOString();
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso);
-  db.prepare('DELETE FROM parent_password_resets WHERE expires_at < ? OR used = 1').run(nowIso);
+  await db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso);
+  await db.prepare('DELETE FROM parent_password_resets WHERE expires_at < ? OR used = 1').run(nowIso);
 }
 
-function seedCrmDefaults() {
+async function seedCrmDefaults() {
   const nowIso = new Date().toISOString();
 
   // Seed initial Admin ONLY if no admin exists on a brand-new database
-  const adminCount = db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'").get().cnt;
+  const adminCount = (await db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'").get()).cnt;
   if (adminCount === 0) {
     const envPass = (process.env.ADMIN_PASSCODE || '').trim();
     const initialPass = envPass || crypto.randomBytes(9).toString('base64url');
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (username, full_name, role, phone, assigned_classes, subject, password_hash, is_active, created_at)
        VALUES (?, ?, 'admin', ?, 'All', 'Principal & CRM Administrator', ?, 1, ?)`
     ).run('admin', 'School Principal (Admin)', '', hashPassword(initialPass), nowIso);
@@ -398,21 +432,21 @@ function seedCrmDefaults() {
   }
 
   // Seed default role permissions
-  db.prepare(
+  await db.prepare(
     `INSERT OR IGNORE INTO role_permissions (role, permissions_json, updated_at)
      VALUES ('teacher', ?, ?)`
   ).run(JSON.stringify(DEFAULT_TEACHER_PERMISSIONS), nowIso);
 
-  db.prepare(
+  await db.prepare(
     `INSERT OR IGNORE INTO role_permissions (role, permissions_json, updated_at)
      VALUES ('parent', ?, ?)`
   ).run(JSON.stringify(DEFAULT_PARENT_PERMISSIONS), nowIso);
 
-  seedSchoolExtras();
+  await seedSchoolExtras();
 }
 
-function seedSchoolExtras() {
-  const feeStructCount = db.prepare('SELECT COUNT(*) AS cnt FROM fee_structures').get().cnt;
+async function seedSchoolExtras() {
+  const feeStructCount = (await db.prepare('SELECT COUNT(*) AS cnt FROM fee_structures').get()).cnt;
   if (feeStructCount === 0) {
     const insFee = db.prepare(
       'INSERT OR IGNORE INTO fee_structures (class_name, monthly_tuition, annual_charges, computer_lab_fee, age_criteria) VALUES (?, ?, ?, ?, ?)'
@@ -431,12 +465,12 @@ function seedSchoolExtras() {
       ['Class 9', 3500, 4000, 450, '13+ Years'],
       ['Class 10', 3800, 4200, 500, '14+ Years'],
     ];
-    for (const r of feeRows) insFee.run(...r);
+    for (const r of feeRows) await insFee.run(...r);
   }
 }
 
-export function getRolePermissions(role) {
-  const row = db.prepare('SELECT permissions_json FROM role_permissions WHERE role = ?').get(role);
+export async function getRolePermissions(role) {
+  const row = await db.prepare('SELECT permissions_json FROM role_permissions WHERE role = ?').get(role);
   const defaults = role === 'teacher' ? DEFAULT_TEACHER_PERMISSIONS : DEFAULT_PARENT_PERMISSIONS;
   if (!row) return { ...defaults };
   try {
@@ -446,14 +480,14 @@ export function getRolePermissions(role) {
   }
 }
 
-export function updateRolePermissions(role, patch) {
-  const current = getRolePermissions(role);
+export async function updateRolePermissions(role, patch) {
+  const current = await getRolePermissions(role);
   const next = {};
   for (const key of Object.keys(current)) {
     next[key] = patch[key] !== undefined ? Boolean(patch[key]) : current[key];
   }
   const nowIso = new Date().toISOString();
-  db.prepare(
+  await db.prepare(
     `INSERT INTO role_permissions (role, permissions_json, updated_at)
      VALUES (?, ?, ?)
      ON CONFLICT(role) DO UPDATE SET permissions_json = excluded.permissions_json, updated_at = excluded.updated_at`
@@ -461,10 +495,10 @@ export function updateRolePermissions(role, patch) {
   return next;
 }
 
-export function checkHoliday(dateStr) {
+export async function checkHoliday(dateStr) {
   if (!dateStr) return { isHoliday: false, reason: null, kind: null };
 
-  const custom = db.prepare('SELECT * FROM holidays WHERE date = ?').get(dateStr);
+  const custom = await db.prepare('SELECT * FROM holidays WHERE date = ?').get(dateStr);
   if (custom) {
     return {
       isHoliday: true,
@@ -475,7 +509,7 @@ export function checkHoliday(dateStr) {
     };
   }
 
-  const settings = getSchoolSettings();
+  const settings = await getSchoolSettings();
   const sundayEnabled = settings?.sunday_holiday_enabled !== 0;
   if (sundayEnabled) {
     const day = new Date(`${dateStr}T00:00:00Z`).getUTCDay();
@@ -493,12 +527,12 @@ export function checkHoliday(dateStr) {
   return { isHoliday: false, reason: null, title: null, kind: null };
 }
 
-export function getSchoolSettings() {
+export async function getSchoolSettings() {
   return db.prepare('SELECT * FROM school_settings WHERE id = 1').get();
 }
 
-export function updateSchoolSettings(patch) {
-  const current = getSchoolSettings();
+export async function updateSchoolSettings(patch) {
+  const current = await getSchoolSettings();
   const next = {
     school_name: patch.schoolName?.trim() || current.school_name,
     school_tagline: patch.schoolTagline?.trim() || current.school_tagline,
@@ -590,7 +624,7 @@ export function updateSchoolSettings(patch) {
     updated_at: new Date().toISOString(),
   };
 
-  db.prepare(`
+  await db.prepare(`
     UPDATE school_settings
     SET school_name = ?, school_tagline = ?, school_phone = ?,
         upi_vpa = ?, upi_payee_name = ?, whatsapp_mode = ?,
